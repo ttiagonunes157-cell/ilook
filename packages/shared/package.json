@@ -1,0 +1,9 @@
+{
+  "name": "@ilook/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Regras compartilhadas do Ilook: validações (CPF, CNPJ, CEP, telefone, CNH, placa, Pix), máscaras, dinheiro, estados do pedido e despacho.",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

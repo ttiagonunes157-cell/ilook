@@ -1,0 +1,16 @@
+{
+  "name": "ilook",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Ilook: marketplace das lojas físicas da cidade (app para clientes e lojistas, API e painel web).",
+  "scripts": {
+    "test": "tsx --test packages/shared/test/*.test.ts && npm --prefix apps/api test",
+    "api": "npm --prefix apps/api run dev",
+    "app": "npm --prefix apps/ilook run start",
+    "entregador": "npm --prefix apps/entregador run start",
+    "painel": "npm --prefix apps/painel run dev"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0"
+  }
+}

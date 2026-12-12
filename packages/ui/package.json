@@ -1,0 +1,9 @@
+{
+  "name": "@ilook/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Identidade visual do Ilook (azul e branco): cores, espaçamentos e nomes.",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

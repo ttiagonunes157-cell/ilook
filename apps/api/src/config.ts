@@ -1,0 +1,176 @@
+/**
+ * Configuração lida das variáveis de ambiente. Nenhuma chave fica no código.
+ * Modelo de cada variável em apps/api/.env.example.
+ */
+export type Ambiente = 'development' | 'test' | 'staging' | 'production';
+
+export type Config = {
+  ambiente: Ambiente;
+  porta: number;
+  /** Vazio = banco PostgreSQL embutido (PGlite), gravado em pastaDadosLocais. Só para desenvolvimento. */
+  databaseUrl: string;
+  pastaDadosLocais: string;
+  mpAccessToken: string;
+  mpWebhookSecret: string;
+  mpPayoutsAccessToken: string;
+  mpPayoutsPrivateKey: string;
+  mpPayoutsWebhookUrl: string;
+  /** Saques por Pix ficam desligados por padrão e só podem ser ativados em produção. */
+  saquesPixHabilitados: boolean;
+  /** URL pública da API para configurar callbacks dos repasses. */
+  urlPublicaApi: string;
+  urlRetornoAssinatura: string;
+  taxaPagamentoOnlineBps: number;
+  diasToleranciaAssinatura: number;
+  /** De quanto em quanto tempo (minutos) o servidor confere no Mercado Pago as mensalidades ainda não ativas. */
+  minutosConferenciaAssinatura: number;
+  /** Sem token do Mercado Pago em desenvolvimento, usa um Mercado Pago fictício (nunca em produção). */
+  mpFicticio: boolean;
+  /** Para onde o Checkout Pro devolve o cliente depois de pagar com cartão. */
+  urlRetornoCheckout: string;
+  origensPermitidas: string[];
+  prazoRepasseDias: number;
+  minutosParaPagarPix: number;
+  /** Rotas /dev/* (simular etapas sem entregador). Nunca em produção. */
+  rotasDev: boolean;
+  /** Chave mestra dos dados cifrados (CPF, celular, conta...). Obrigatória em produção. */
+  chaveDados: Buffer | null;
+  /**
+   * Quantos proxies da hospedagem ficam na frente do servidor (para achar o IP real de quem chama).
+   * 0 = nenhum (o IP é o da conexão). Nunca confiar em todos: senão qualquer um inventa o IP no cabeçalho.
+   */
+  proxiesConfiaveis: number;
+  /** Certificado (PEM) do PostgreSQL, quando a hospedagem usa um certificado próprio. */
+  bancoCertificado: string;
+  /** Só para hospedagem que não tem certificado válido: conecta com TLS mas sem conferir o certificado. */
+  bancoSemConferirCertificado: boolean;
+  /** Chave do Google Maps (Geocoding + Routes). Vazia = taxa por distância só com pontos já conhecidos. */
+  googleMapsChave: string;
+  /** Aplicativo único do iLook no Melhor Envio; os tokens OAuth dos lojistas ficam cifrados no banco. */
+  melhorEnvioClientId: string;
+  melhorEnvioClientSecret: string;
+  melhorEnvioRedirectUri: string;
+  melhorEnvioAmbiente: 'sandbox' | 'production';
+  melhorEnvioUserAgent: string;
+};
+
+/** Segredo fixo SÓ para desenvolvimento e testes, com o Mercado Pago fictício. */
+export const SEGREDO_WEBHOOK_DESENVOLVIMENTO = 'segredo-de-desenvolvimento-ilook-nao-usar-em-producao';
+
+/** Variável em branco no .env (ex.: "URL_RETORNO_CHECKOUT=") conta como não preenchida. */
+function preenchida(v: string | undefined): string | undefined {
+  const t = v?.trim();
+  return t ? t : undefined;
+}
+
+export function lerConfig(env: Record<string, string | undefined> = process.env): Config {
+  const ambiente = (env.NODE_ENV === 'production' ? 'production' : env.NODE_ENV === 'staging' ? 'staging' : env.NODE_ENV === 'test' ? 'test' : 'development') as Ambiente;
+  const producao = ambiente === 'production';
+  const homologacao = ambiente === 'staging';
+  const ambienteSeguro = producao || homologacao;
+  const mpAccessToken = env.MERCADOPAGO_ACCESS_TOKEN ?? '';
+  const mpFicticio = !ambienteSeguro && !mpAccessToken;
+
+  const config: Config = {
+    ambiente,
+    porta: Number(env.PORT ?? 3333),
+    databaseUrl: env.DATABASE_URL ?? '',
+    pastaDadosLocais: env.PASTA_DADOS_LOCAIS ?? './.dados-locais',
+    mpAccessToken,
+    mpWebhookSecret: env.MERCADOPAGO_WEBHOOK_SECRET || (mpFicticio ? SEGREDO_WEBHOOK_DESENVOLVIMENTO : ''),
+    mpPayoutsAccessToken: env.MERCADOPAGO_PAYOUTS_ACCESS_TOKEN ?? '',
+    mpPayoutsPrivateKey: (env.MERCADOPAGO_PAYOUTS_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
+    mpPayoutsWebhookUrl:
+      preenchida(env.MERCADOPAGO_PAYOUTS_WEBHOOK_URL) ??
+      (preenchida(env.URL_PUBLICA_API) ? `${preenchida(env.URL_PUBLICA_API)!.replace(/\/+$/, '')}/webhooks/mercadopago/payouts` : ''),
+    saquesPixHabilitados: env.SAQUES_PIX_HABILITADOS === '1',
+    urlPublicaApi: preenchida(env.URL_PUBLICA_API) ?? '',
+    // O Mercado Pago exige um endereço de retorno na assinatura; em branco no .env, usa a página do Mercado Pago (só fora de produção).
+    urlRetornoAssinatura:
+      preenchida(env.URL_RETORNO_ASSINATURA) ?? preenchida(env.URL_RETORNO_CHECKOUT) ?? 'https://www.mercadopago.com.br',
+    taxaPagamentoOnlineBps: Number(env.TAXA_PAGAMENTO_ONLINE_BPS ?? 0),
+    diasToleranciaAssinatura: Number(env.DIAS_TOLERANCIA_ASSINATURA ?? 7),
+    minutosConferenciaAssinatura: Number(preenchida(env.MINUTOS_CONFERENCIA_ASSINATURA) ?? 2),
+    mpFicticio,
+    urlRetornoCheckout: preenchida(env.URL_RETORNO_CHECKOUT) ?? '',
+    origensPermitidas: (env.ORIGENS_PERMITIDAS ?? '')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
+    prazoRepasseDias: Number(env.PRAZO_REPASSE_DIAS ?? 0),
+    minutosParaPagarPix: Number(env.MINUTOS_PARA_PAGAR_PIX ?? 30),
+    rotasDev: (ambiente === 'development' || ambiente === 'test') && env.ROTAS_DEV !== '0',
+    chaveDados: preenchida(env.CHAVE_DADOS) ? Buffer.from(preenchida(env.CHAVE_DADOS)!, 'base64') : null,
+    proxiesConfiaveis: Number(preenchida(env.PROXIES_CONFIAVEIS) ?? (ambienteSeguro ? 1 : 0)),
+    bancoCertificado: (preenchida(env.DATABASE_CA_CERT) ?? '').replace(/\\n/g, '\n'),
+    bancoSemConferirCertificado: env.DATABASE_SSL_SEM_VERIFICAR === '1',
+    googleMapsChave: preenchida(env.GOOGLE_MAPS_API_KEY) ?? '',
+    melhorEnvioClientId: preenchida(env.MELHOR_ENVIO_CLIENT_ID) ?? '',
+    melhorEnvioClientSecret: preenchida(env.MELHOR_ENVIO_CLIENT_SECRET) ?? '',
+    melhorEnvioRedirectUri: preenchida(env.MELHOR_ENVIO_REDIRECT_URI) ?? '',
+    melhorEnvioAmbiente: env.MELHOR_ENVIO_AMBIENTE === 'production' ? 'production' : 'sandbox',
+    melhorEnvioUserAgent: preenchida(env.MELHOR_ENVIO_USER_AGENT) ?? '',
+  };
+
+  if (ambienteSeguro) {
+    const faltando = [
+      !config.databaseUrl && 'DATABASE_URL',
+      !config.mpAccessToken && 'MERCADOPAGO_ACCESS_TOKEN',
+      !config.mpWebhookSecret && 'MERCADOPAGO_WEBHOOK_SECRET',
+    ].filter(Boolean);
+    if (!config.chaveDados) faltando.push('CHAVE_DADOS');
+    if (faltando.length) throw new Error(`Faltam variáveis de ambiente para ${homologacao ? 'homologação' : 'produção'}: ${faltando.join(', ')}`);
+    // Para onde o Mercado Pago devolve o cliente e o lojista: precisa ser um endereço HTTPS de verdade.
+    const retornos = [
+      ['URL_RETORNO_CHECKOUT', env.URL_RETORNO_CHECKOUT],
+      ['URL_RETORNO_ASSINATURA', env.URL_RETORNO_ASSINATURA],
+    ].filter(([, v]) => !v || !v.startsWith('https://'));
+    if (retornos.length) {
+      throw new Error(`Em ${homologacao ? 'homologação' : 'produção'}, defina com https:// as URLs de retorno: ${retornos.map(([n]) => n).join(', ')}`);
+    }
+    if (config.urlPublicaApi && !config.urlPublicaApi.startsWith('https://')) throw new Error('URL_PUBLICA_API precisa ser HTTPS em homologação/produção.');
+    // A tarifa online é decisão do negócio: precisa estar escrita no ambiente (mesmo que seja 0).
+    if (env.TAXA_PAGAMENTO_ONLINE_BPS === undefined || env.TAXA_PAGAMENTO_ONLINE_BPS.trim() === '') {
+      throw new Error(`Em ${homologacao ? 'homologação' : 'produção'}, defina TAXA_PAGAMENTO_ONLINE_BPS de propósito (a tarifa online do Ilook ainda precisa ser decidida).`);
+    }
+    if (homologacao && (config.mpPayoutsAccessToken || config.saquesPixHabilitados)) {
+      throw new Error('Não configure credenciais de Payouts nem habilite saques Pix em homologação.');
+    }
+    if (producao && config.mpPayoutsAccessToken && (!config.mpPayoutsPrivateKey || !config.mpPayoutsWebhookUrl)) {
+      throw new Error('Payouts em produção exige MERCADOPAGO_PAYOUTS_PRIVATE_KEY e MERCADOPAGO_PAYOUTS_WEBHOOK_URL.');
+    }
+    if (producao && config.mpPayoutsAccessToken && !config.mpPayoutsWebhookUrl.startsWith('https://')) {
+      throw new Error('MERCADOPAGO_PAYOUTS_WEBHOOK_URL precisa ser HTTPS em produção.');
+    }
+    if (producao && config.saquesPixHabilitados && (!config.mpPayoutsAccessToken || !config.mpPayoutsWebhookUrl.startsWith('https://'))) {
+      throw new Error('SAQUES_PIX_HABILITADOS exige credenciais autorizadas de Payouts e webhook HTTPS.');
+    }
+    if ([config.melhorEnvioClientId, config.melhorEnvioClientSecret, config.melhorEnvioRedirectUri].some(Boolean) &&
+        (!config.melhorEnvioClientId || !config.melhorEnvioClientSecret || !config.melhorEnvioRedirectUri.startsWith('https://'))) {
+      throw new Error('Melhor Envio em homologação/produção exige Client ID, Client Secret e callback HTTPS configurados.');
+    }
+    if (homologacao && config.melhorEnvioAmbiente !== 'sandbox') {
+      throw new Error('Em homologação, use MELHOR_ENVIO_AMBIENTE=sandbox.');
+    }
+    if (producao && config.melhorEnvioAmbiente !== 'production' && config.melhorEnvioClientId) {
+      throw new Error('Em produção, defina MELHOR_ENVIO_AMBIENTE=production para usar o aplicativo real do Melhor Envio.');
+    }
+  }
+  if (!producao && config.saquesPixHabilitados) throw new Error('Saques Pix reais só podem ser habilitados em produção.');
+  if (!Number.isInteger(config.taxaPagamentoOnlineBps) || config.taxaPagamentoOnlineBps < 0 || config.taxaPagamentoOnlineBps > 10000) {
+    throw new Error('TAXA_PAGAMENTO_ONLINE_BPS deve ser um inteiro entre 0 e 10000.');
+  }
+  if (!Number.isInteger(config.diasToleranciaAssinatura) || config.diasToleranciaAssinatura < 0 || config.diasToleranciaAssinatura > 30) {
+    throw new Error('DIAS_TOLERANCIA_ASSINATURA deve ser um inteiro entre 0 e 30.');
+  }
+  if (config.chaveDados && config.chaveDados.length !== 32) {
+    throw new Error('CHAVE_DADOS precisa ser 32 bytes em base64 (gere com: node -e "console.log(crypto.randomBytes(32).toString(\'base64\'))").');
+  }
+  if (!Number.isInteger(config.proxiesConfiaveis) || config.proxiesConfiaveis < 0 || config.proxiesConfiaveis > 5) {
+    throw new Error('PROXIES_CONFIAVEIS deve ser um inteiro entre 0 e 5.');
+  }
+  if (!Number.isInteger(config.minutosConferenciaAssinatura) || config.minutosConferenciaAssinatura < 1 || config.minutosConferenciaAssinatura > 60) {
+    throw new Error('MINUTOS_CONFERENCIA_ASSINATURA deve ser um inteiro entre 1 e 60.');
+  }
+  return config;
+}

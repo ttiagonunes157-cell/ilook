@@ -1,0 +1,36 @@
+{
+  "name": "ilook-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "API do Ilook: contas, lojas, produtos, pedidos, pagamentos (Mercado Pago) e repasses.",
+  "scripts": {
+    "dev": "tsx watch src/servidor.ts",
+    "start": "tsx src/servidor.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "semear": "tsx src/scripts/semear.ts",
+    "geografia:atualizar": "tsx src/scripts/atualizar-municipios-ibge.ts",
+    "tornar-admin": "tsx src/scripts/tornar-admin.ts",
+    "mp:conferir": "tsx src/scripts/conferir-mercadopago.ts",
+    "mp:teste-pix": "tsx src/scripts/teste-pix.ts",
+    "mp:preparar-loja-assinatura": "tsx src/scripts/preparar-loja-assinatura.ts",
+    "mp:teste-assinatura": "tsx src/scripts/teste-assinatura.ts",
+    "mp:conferir-assinatura": "tsx src/scripts/conferir-assinatura.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "@fastify/cors": "^11.4.3",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

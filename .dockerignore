@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/.expo
+**/.dados-locais
+**/dist
+**/build
+**/.env
+**/.env.*
+**/*.log

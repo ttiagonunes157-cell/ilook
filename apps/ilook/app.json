@@ -1,0 +1,86 @@
+{
+  "expo": {
+    "name": "iLook",
+    "slug": "ilook",
+    "scheme": "ilook",
+    "version": "0.1.0",
+    "icon": "./assets/icon.png",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FFFFFF",
+    "primaryColor": "#155EEF",
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-font",
+      "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07163D",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 300
+        }
+      ],
+      "expo-audio",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "A localização é usada quando você fica disponível ou está em uma entrega para mostrar corridas próximas e atualizar o rastreio.",
+          "locationAlwaysAndWhenInUsePermission": "Enquanto você estiver online ou em uma entrega, o iLook mantém o rastreio atualizado mesmo com o app em segundo plano. Offline, o rastreio é encerrado.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O Ilook usa suas fotos para você colocar a foto dos produtos e da loja.",
+          "cameraPermission": "O Ilook usa a câmera para você fotografar os produtos e a loja.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#155EEF"
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.ilook.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#07163D",
+        "monochromeImage": "./assets/monochrome-icon.png"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.ilook.app",
+      "buildNumber": "1"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "extra": {
+      "mapsNativosConfigurados": {
+        "android": false,
+        "ios": false
+      },
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "aeeed89d-4fd7-4bda-975c-1bb39bc17a1a"
+      }
+    },
+    "owner": "ilook"
+  }
+}

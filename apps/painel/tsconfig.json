@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["vite/client"],
+    "paths": {
+      "@ilook/shared": ["../../packages/shared/src/index.ts"],
+      "@ilook/ui": ["../../packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["src", "../../packages/*/src"]
+}

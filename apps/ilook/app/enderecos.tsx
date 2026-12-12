@@ -1,0 +1,15 @@
+import { useCallback, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Redirect, Stack, useFocusEffect } from 'expo-router';
+import { ENDERECO_VAZIO, mascararCEP, type FormEndereco } from '@ilook/shared';
+import { cores, fonte, raio } from '@ilook/ui';
+import { apagarEndereco, enderecosSalvos, mensagemDeErro, salvarEndereco } from '../src/api';
+import { Botao } from '../src/componentes/Botao';
+import { Campo } from '../src/componentes/Campo';
+import { Carregando } from '../src/componentes/Carregando';
+import { useSessao } from '../src/estado/sessao';
+
+export default function Enderecos(){const {usuario,carregando}=useSessao();const [lista,setLista]=useState<any[]|null>(null),[apelido,setApelido]=useState('Casa'),[e,setE]=useState<FormEndereco>(ENDERECO_VAZIO),[erro,setErro]=useState('');const carregar=useCallback(()=>enderecosSalvos().then(setLista).catch(x=>setErro(mensagemDeErro(x))),[]);useFocusEffect(useCallback(()=>{carregar();},[carregar]));if(carregando)return <Carregando/>;if(!usuario)return <Redirect href="/entrar"/>;
+return <ScrollView style={{flex:1,backgroundColor:cores.fundo}} contentContainerStyle={{padding:16,gap:12}}><Stack.Screen options={{title:'Meus endereços'}}/><View style={s.card}><Text style={s.title}>Adicionar endereço</Text><Campo rotulo="Nome" valor={apelido} aoMudar={setApelido} placeholder="Casa, trabalho"/><Campo rotulo="CEP" valor={e.cep} aoMudar={v=>setE({...e,cep:mascararCEP(v)})} teclado="number-pad"/><Campo rotulo="Rua" valor={e.logradouro} aoMudar={v=>setE({...e,logradouro:v})}/><View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}><Campo rotulo="Número" valor={e.numero} aoMudar={v=>setE({...e,numero:v})}/></View><View style={{flex:2}}><Campo rotulo="Complemento" valor={e.complemento} aoMudar={v=>setE({...e,complemento:v})}/></View></View><Campo rotulo="Bairro" valor={e.bairro} aoMudar={v=>setE({...e,bairro:v})}/><View style={{flexDirection:'row',gap:8}}><View style={{flex:3}}><Campo rotulo="Cidade" valor={e.cidade} aoMudar={v=>setE({...e,cidade:v})}/></View><View style={{flex:1}}><Campo rotulo="UF" valor={e.uf} aoMudar={v=>setE({...e,uf:v.toUpperCase().slice(0,2)})}/></View></View>{erro&&<Text style={s.error}>{erro}</Text>}<Botao titulo="Salvar endereço" aoTocar={async()=>{try{await salvarEndereco(apelido,e,!(lista?.some(x=>x.principal)));setE(ENDERECO_VAZIO);setErro('');carregar();}catch(x){setErro(mensagemDeErro(x));}}}/></View>
+{lista?.map(x=><View key={x.id} style={s.card}><Text style={s.title}>{x.apelido}{x.principal?' · Principal':''}</Text><Text style={s.sub}>{x.endereco.logradouro}, {x.endereco.numero} · {x.endereco.bairro}, {x.endereco.cidade}/{x.endereco.uf}</Text><Botao titulo="Excluir endereço" variante="secundario" aoTocar={async()=>{try{await apagarEndereco(x.id);carregar();}catch(y){setErro(mensagemDeErro(y));}}}/></View>)}</ScrollView>}
+const s=StyleSheet.create({card:{backgroundColor:cores.branco,borderRadius:raio.lg,padding:16,gap:10,borderWidth:1,borderColor:cores.borda},title:{fontSize:fonte.normal+1,fontWeight:'800',color:cores.texto},sub:{color:cores.textoSuave},error:{color:cores.erro}});

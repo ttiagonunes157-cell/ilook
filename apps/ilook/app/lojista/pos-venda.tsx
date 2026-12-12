@@ -1,0 +1,12 @@
+import { useCallback, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Redirect, Stack, useFocusEffect } from 'expo-router';
+import { cores, fonte, raio } from '@ilook/ui';
+import { mensagemDeErro, posVendaDaLoja, responderPosVenda } from '../../src/api';
+import { Botao } from '../../src/componentes/Botao';
+import { Carregando } from '../../src/componentes/Carregando';
+import { useSessao } from '../../src/estado/sessao';
+
+export default function PosVenda(){const {usuario,carregando}=useSessao();const [lista,setLista]=useState<any[]|null>(null),[erro,setErro]=useState('');const carregar=useCallback(()=>posVendaDaLoja().then(setLista).catch(e=>setErro(mensagemDeErro(e))),[]);useFocusEffect(useCallback(()=>{carregar();},[carregar]));if(carregando)return <Carregando/>;if(!usuario)return <Redirect href="/entrar"/>;if(!usuario.loja)return <Redirect href="/lojista/cadastro"/>;
+return <ScrollView style={{flex:1,backgroundColor:cores.fundo}} contentContainerStyle={{padding:16,gap:12}}><Stack.Screen options={{title:'Trocas e devoluções'}}/><Text style={s.hint}>A aprovação registra o atendimento. Ela não faz estorno automático; combine a solução e use o fluxo financeiro seguro.</Text>{erro?<Text style={s.error}>{erro}</Text>:!lista?<Carregando/>:lista.length===0?<Text style={s.hint}>Nenhuma solicitação recebida.</Text>:lista.map(x=><View key={x.id} style={s.card}><Text style={s.title}>{x.tipo==='TROCA'?'Troca':'Devolução'} · pedido nº {x.numero}</Text><Text style={s.hint}>Cliente {x.cliente} · {x.status}</Text><Text style={s.body}>{x.motivo}</Text>{x.resposta_loja&&<Text style={s.hint}>Resposta: {x.resposta_loja}</Text>}{x.status==='ABERTA'&&<><Botao titulo="Aprovar solicitação" aoTocar={async()=>{try{await responderPosVenda(x.id,'APROVADA','Recebemos sua solicitação.');carregar();}catch(e){setErro(mensagemDeErro(e));}}}/><Botao titulo="Rejeitar solicitação" variante="secundario" aoTocar={async()=>{try{await responderPosVenda(x.id,'REJEITADA','A loja analisou sua solicitação.');carregar();}catch(e){setErro(mensagemDeErro(e));}}}/></>}</View>)}</ScrollView>}
+const s=StyleSheet.create({card:{backgroundColor:cores.branco,borderRadius:raio.lg,padding:16,gap:10,borderWidth:1,borderColor:cores.borda},title:{fontSize:fonte.normal+1,fontWeight:'800',color:cores.texto},hint:{color:cores.textoSuave},body:{color:cores.texto,lineHeight:20},error:{color:cores.erro}});

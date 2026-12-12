@@ -1,0 +1,363 @@
+import { useState } from 'react';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { formatarReais, mascararDocumento, ROTULO_VEICULO } from '@ilook/shared';
+import { cores, fonte, raio } from '@ilook/ui';
+import { buscarMunicipios, contestacoesAbertas, decidirLoja, lojasEmAnalise, lojasPixPendente, marcarRepassePago, mensagemDeErro, repassesAPagar, validarPixLoja, decidirEntregador, entregadoresEmAnalise, resumoAdmin, documentoEntregadorAdmin, decidirDocumentoEntregador, saquesEntregadoresAdmin, entregasParaRevisaoAdmin, confirmarEntregaRevisadaAdmin, operacoesCidadesAdmin, salvarOperacaoCidadeAdmin } from '../src/api';
+import type { ContestacaoAdmin, MinhaLoja, RepasseAdmin, EntregadorAdmin, EntregaRevisaoAdmin, OperacaoCidadeAdmin, Municipio } from '../src/api/tipos';
+import { Botao } from '../src/componentes/Botao';
+import { Campo } from '../src/componentes/Campo';
+import { Carregando, ErroCarregar } from '../src/componentes/Carregando';
+import { usarDados } from '../src/usarDados';
+
+/** Administração do Ilook: aprovar lojas e registrar os repasses feitos às lojas. */
+export default function Admin() {
+  const resumo = usarDados(resumoAdmin, []);
+  const lojas = usarDados(lojasEmAnalise, []);
+  const pix = usarDados(lojasPixPendente, []);
+  const contestacoes = usarDados(contestacoesAbertas, []);
+  const repasses = usarDados(repassesAPagar, []);
+  const entregadores = usarDados(entregadoresEmAnalise, []);
+  const saques = usarDados(saquesEntregadoresAdmin, []);
+  const revisoes = usarDados(entregasParaRevisaoAdmin, [], 30_000);
+  const operacoes = usarDados(operacoesCidadesAdmin, []);
+
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: cores.fundo }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <Text style={estilos.secao}>Visão geral do Ilook</Text>
+      {resumo.dados && <View style={estilos.cartao}>
+        <Text style={estilos.suave}>Lojas aprovadas: {resumo.dados.lojas_ativas} · Em análise: {resumo.dados.lojas_em_analise}</Text>
+        <Text style={estilos.suave}>Pedidos hoje: {resumo.dados.pedidos_hoje} · Vendas concluídas: {formatarReais(Number(resumo.dados.vendas_hoje))}</Text>
+        <Text style={estilos.suave}>Pedidos com problema: {resumo.dados.pedidos_com_problema} · Solicitações abertas: {resumo.dados.pos_venda_abertas}</Text>
+        <Text style={estilos.suave}>Repasses pendentes: {resumo.dados.repasses_pendentes} · {formatarReais(Number(resumo.dados.repasses_centavos))}</Text>
+      </View>}
+      <Text style={estilos.secao}>Operação logística por cidade</Text>
+      <Text style={estilos.suave}>Uma cidade só recebe ofertas quando estiver ativada e a revisão jurídica externa estiver registrada. O código valida área, horários, modalidades e capacidade; ele não substitui a análise profissional.</Text>
+      {operacoes.carregando&&!operacoes.dados?<Carregando/>:!operacoes.dados?<ErroCarregar mensagem={operacoes.erro} tentar={operacoes.recarregar}/>:<OperacaoCidadeForm existentes={operacoes.dados} aoSalvar={operacoes.recarregar}/>}
+
+      <Text style={estilos.secao}>Entregas aguardando revisão</Text>
+      <Text style={estilos.suave}>Use a conclusão manual somente após verificar a ocorrência fora do app. A decisão exige justificativa e fica registrada.</Text>
+      {revisoes.carregando&&!revisoes.dados?<Carregando/>:!revisoes.dados?<ErroCarregar mensagem={revisoes.erro} tentar={revisoes.recarregar}/>:revisoes.dados.length===0?<Text style={estilos.suave}>Nenhuma entrega aguardando revisão.</Text>:revisoes.dados.map((r)=><RevisaoEntrega key={r.id} entrega={r} aoConcluir={revisoes.recarregar}/>)}
+      <Text style={estilos.secao}>Lojas em análise</Text>
+      {lojas.carregando && !lojas.dados ? (
+        <Carregando />
+      ) : !lojas.dados ? (
+        <ErroCarregar mensagem={lojas.erro} tentar={lojas.recarregar} />
+      ) : lojas.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhuma loja esperando.</Text>
+      ) : (
+        lojas.dados.map((l) => <LojaEmAnalise key={l.id} loja={l} aoDecidir={lojas.recarregar} />)
+      )}
+
+      <Text style={estilos.secao}>Entregadores em análise</Text>
+      {entregadores.carregando && !entregadores.dados ? (
+        <Carregando />
+      ) : !entregadores.dados ? (
+        <ErroCarregar mensagem={entregadores.erro} tentar={entregadores.recarregar} />
+      ) : entregadores.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhum entregador esperando.</Text>
+      ) : (
+        entregadores.dados.map((e) => <EntregadorEmAnalise key={e.id} entregador={e} aoDecidir={entregadores.recarregar} />)
+      )}
+
+      <Text style={estilos.secao}>Saques Pix dos entregadores</Text>
+      {saques.carregando && !saques.dados ? <Carregando /> : !saques.dados ? <ErroCarregar mensagem={saques.erro} tentar={saques.recarregar} /> : saques.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhum saque solicitado.</Text>
+      ) : saques.dados.map((s) => <View key={s.id} style={estilos.cartao}>
+        <Text style={estilos.titulo}>{s.entregador} · {formatarReais(s.valorCentavos)}</Text>
+        <Text style={estilos.suave}>{s.status} · solicitado em {new Date(s.criadoEm).toLocaleString('pt-BR')}</Text>
+        {s.enviadoEm && <Text style={estilos.suave}>Enviado ao provedor em {new Date(s.enviadoEm).toLocaleString('pt-BR')}</Text>}
+        {s.pagoEm && <Text style={estilos.suave}>Concluído em {new Date(s.pagoEm).toLocaleString('pt-BR')}</Text>}
+        {s.erro && <Text style={estilos.erro}>{s.erro}</Text>}
+      </View>)}
+
+      <Text style={estilos.secao}>Chaves Pix aguardando conferência</Text>
+      {pix.carregando && !pix.dados ? <Carregando /> : !pix.dados ? <ErroCarregar mensagem={pix.erro} tentar={pix.recarregar} /> : pix.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhuma chave esperando conferência.</Text>
+      ) : pix.dados.map((l) => <PixPendente key={l.id} loja={l} aoValidar={pix.recarregar} />)}
+
+      <Text style={estilos.secao}>Chargebacks em análise</Text>
+      {contestacoes.carregando && !contestacoes.dados ? <Carregando /> : !contestacoes.dados ? <ErroCarregar mensagem={contestacoes.erro} tentar={contestacoes.recarregar} /> : contestacoes.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhuma contestação aberta.</Text>
+      ) : contestacoes.dados.map((c) => <Contestacao key={c.mp_caso_id} caso={c} />)}
+
+      <Text style={estilos.secao}>Repasses a pagar</Text>
+      <Text style={estilos.suave}>O sistema envia o Pix automaticamente quando o saldo estiver disponível. Esta tela mantém o registro manual para repasses ainda sem configuração de Payouts.</Text>
+      {repasses.carregando && !repasses.dados ? (
+        <Carregando />
+      ) : !repasses.dados ? (
+        <ErroCarregar mensagem={repasses.erro} tentar={repasses.recarregar} />
+      ) : repasses.dados.length === 0 ? (
+        <Text style={estilos.suave}>Nenhum repasse pendente.</Text>
+      ) : (
+        repasses.dados.map((r) => <Repasse key={r.id} repasse={r} aoPagar={repasses.recarregar} />)
+      )}
+    </ScrollView>
+  );
+}
+
+function RevisaoEntrega({entrega,aoConcluir}:{entrega:EntregaRevisaoAdmin;aoConcluir:()=>void}){
+  const [motivo,setMotivo]=useState('');const [erro,setErro]=useState('');const [ocupado,setOcupado]=useState(false);
+  async function concluir(){setErro('');setOcupado(true);try{await confirmarEntregaRevisadaAdmin(entrega.id,motivo);setMotivo('');aoConcluir();}catch(e){setErro(mensagemDeErro(e));}finally{setOcupado(false);}}
+  return <View style={estilos.cartao}>
+    <Text style={estilos.titulo}>Pedido #{entrega.numero} · {entrega.status==='PROBLEMA_NA_ENTREGA'?'Ocorrência':'Cliente no destino'}</Text>
+    <Text style={estilos.suave}>{entrega.loja_nome} · entregador: {entrega.entregador_nome??'não identificado'}</Text>
+    <Text style={estilos.suave}>{entrega.tentativas_otp} registros de OTP · atualizado {new Date(entrega.atualizado_em).toLocaleString('pt-BR')}</Text>
+    <Campo rotulo="Justificativa da verificação" valor={motivo} aoMudar={setMotivo} dica="Registre como a entrega foi confirmada fora do código, com pelo menos 10 caracteres." />
+    <Botao titulo="Concluir após revisão" carregando={ocupado} desativado={motivo.trim().length<10} aoTocar={()=>void concluir()} />
+    {!!erro&&<Text style={estilos.erro}>{erro}</Text>}
+  </View>;
+}
+
+const DIAS_SEMANA=['seg','ter','qua','qui','sex','sab','dom'];
+const NOMES_DIAS:Record<string,string>={seg:'Segunda',ter:'Terça',qua:'Quarta',qui:'Quinta',sex:'Sexta',sab:'Sábado',dom:'Domingo'};
+function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmin[];aoSalvar:()=>void}){
+  const [busca,setBusca]=useState('');const [opcoes,setOpcoes]=useState<Municipio[]>([]);const [municipio,setMunicipio]=useState<Municipio|null>(null);
+  const [codigo,setCodigo]=useState('');const [lat,setLat]=useState('');const [lng,setLng]=useState('');const [raio,setRaio]=useState('15');
+  const [maxEnt,setMaxEnt]=useState('50');const [maxPed,setMaxPed]=useState('100');
+  const [horarios,setHorarios]=useState<Record<string,{abre:string;fecha:string;fechado?:boolean}>>(()=>Object.fromEntries(DIAS_SEMANA.map((d)=>[d,{abre:'08:00',fecha:'22:00'}])));
+  const [fuso,setFuso]=useState('America/Sao_Paulo');const [modos,setModos]=useState<('BICICLETA'|'MOTO'|'CARRO')[]>(['BICICLETA','MOTO']);
+  const [revisao,setRevisao]=useState(false);const [responsavel,setResponsavel]=useState('');const [referencia,setReferencia]=useState('');const [ativo,setAtivo]=useState(false);
+  const [erro,setErro]=useState('');const [ocupado,setOcupado]=useState(false);
+  async function pesquisar(){setErro('');try{setOpcoes(await buscarMunicipios(busca));}catch(e){setErro(mensagemDeErro(e));}}
+  function carregar(o:OperacaoCidadeAdmin){
+    const m={codigo:o.municipioIbge,nome:o.nome,uf:o.uf,estado:'',regiao:''};setMunicipio(m);setCodigo(o.municipioIbge);setBusca(`${o.nome} - ${o.uf}`);setOpcoes([]);
+    setLat(o.centro?.lat.toString()??'');setLng(o.centro?.lng.toString()??'');setRaio(String(o.raioCoberturaKm));setMaxEnt(String(o.maxEntregadores));setMaxPed(String(o.maxPedidosAbertos));setFuso(o.fusoHorario);
+    setModos(o.modalidades);setRevisao(o.revisaoJuridicaExterna);setResponsavel(o.responsavelRevisao??'');setReferencia(o.referenciaRevisao??'');setAtivo(o.ativo);
+    setHorarios(Object.fromEntries(DIAS_SEMANA.map((d)=>[d,o.horarios[d]??{abre:'08:00',fecha:'22:00',fechado:true}])));
+  }
+  async function salvar(){
+    if(!municipio||municipio.codigo!==codigo){setErro('Pesquise e escolha uma cidade oficial do IBGE.');return;}
+    setErro('');setOcupado(true);
+    try{await salvarOperacaoCidadeAdmin({municipioIbge:codigo,ativo,centro:{lat:Number(lat),lng:Number(lng)},raioCoberturaKm:Number(raio),modalidades:modos,maxEntregadores:Number(maxEnt),maxPedidosAbertos:Number(maxPed),fusoHorario:fuso,horarios,revisaoJuridicaExterna:revisao,responsavelRevisao:responsavel,referenciaRevisao:referencia});aoSalvar();}
+    catch(e){setErro(mensagemDeErro(e));}finally{setOcupado(false);}
+  }
+  return <>
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>{municipio?`Configurar ${municipio.nome}/${municipio.uf}`:'Nova cidade operacional'}</Text>
+      <Campo rotulo="Buscar município" valor={busca} aoMudar={(v)=>{setBusca(v);setMunicipio(null);setCodigo('');}} dica="Digite pelo menos 2 letras e escolha um resultado IBGE." />
+      <Botao titulo="Buscar cidades" variante="secundario" aoTocar={()=>void pesquisar()} />
+      {opcoes.map((m)=><Pressable key={m.codigo} onPress={()=>{setMunicipio(m);setCodigo(m.codigo);setBusca(`${m.nome} - ${m.uf}`);setOpcoes([]);}} style={estilos.opcaoCidade}><Text style={estilos.suave}>{m.nome} — {m.uf} · IBGE {m.codigo}</Text></Pressable>)}
+      <Campo rotulo="Latitude do centro de cobertura" valor={lat} aoMudar={setLat} teclado="decimal-pad" dica="Informe coordenadas conferidas no mapa; não use um valor aproximado inventado." />
+      <Campo rotulo="Longitude do centro de cobertura" valor={lng} aoMudar={setLng} teclado="decimal-pad" />
+      <Campo rotulo="Raio máximo de atendimento (km)" valor={raio} aoMudar={setRaio} teclado="decimal-pad" />
+      <View style={estilos.linha}><Text style={estilos.suave}>Modalidades permitidas</Text>{(['BICICLETA','MOTO','CARRO'] as const).map((v)=><Pressable key={v} onPress={()=>setModos((a)=>a.includes(v)?a.filter((x)=>x!==v):[...a,v])} style={[estilos.tag,modos.includes(v)&&estilos.tagAtiva]}><Text style={modos.includes(v)?estilos.tagTextoAtivo:estilos.tagTexto}>{v}</Text></Pressable>)}</View>
+      <Campo rotulo="Máximo de entregadores em corridas" valor={maxEnt} aoMudar={setMaxEnt} teclado="number-pad" />
+      <Campo rotulo="Máximo de pedidos simultâneos" valor={maxPed} aoMudar={setMaxPed} teclado="number-pad" />
+      <Text style={estilos.titulo}>Horários por dia</Text>
+      {DIAS_SEMANA.map((d)=><View key={d} style={estilos.diaOperacao}>
+        <View style={estilos.linha}><Text style={[estilos.suave,{flex:1}]}>{NOMES_DIAS[d]}</Text><Text style={estilos.suave}>{horarios[d]?.fechado?'Fechado':'Aberto'}</Text><Switch value={!horarios[d]?.fechado} onValueChange={(aberto)=>setHorarios((h)=>({...h,[d]:{...h[d],fechado:!aberto}}))}/></View>
+        {!horarios[d]?.fechado&&<View style={estilos.linha}><View style={{flex:1}}><Campo rotulo="Abre" valor={horarios[d]?.abre??''} aoMudar={(v)=>setHorarios((h)=>({...h,[d]:{...h[d],abre:v}}))} placeholder="08:00" /></View><View style={{flex:1}}><Campo rotulo="Fecha" valor={horarios[d]?.fecha??''} aoMudar={(v)=>setHorarios((h)=>({...h,[d]:{...h[d],fecha:v}}))} placeholder="22:00" /></View></View>}
+      </View>)}
+      <Campo rotulo="Fuso horário IANA" valor={fuso} aoMudar={setFuso} />
+      <View style={estilos.linha}><Text style={[estilos.suave,{flex:1}]}>Revisão jurídica externa concluída</Text><Switch value={revisao} onValueChange={setRevisao}/></View>
+      <Campo rotulo="Responsável pela revisão externa" valor={responsavel} aoMudar={setResponsavel} />
+      <Campo rotulo="Referência interna (parecer/documento)" valor={referencia} aoMudar={setReferencia} />
+      <View style={estilos.linha}><Text style={[estilos.suave,{flex:1}]}>Ativar recebimento de ofertas</Text><Switch value={ativo} onValueChange={setAtivo}/></View>
+      <Text style={estilos.suave}>A cobertura V1 é um círculo a partir do centro informado. O responsável confirma que a validação ocorreu fora do sistema. O iLook não declara conformidade legal.</Text>
+      <Botao titulo="Salvar configuração da cidade" carregando={ocupado} aoTocar={()=>void salvar()} />
+      {!!erro&&<Text style={estilos.erro}>{erro}</Text>}
+    </View>
+    {existentes.map((o)=><View key={o.municipioIbge} style={estilos.cartao}>
+      <Text style={estilos.titulo}>{o.nome}/{o.uf} · {o.ativo?'Operação ativa':'Desativada'}</Text>
+      <Text style={estilos.suave}>Raio {o.raioCoberturaKm} km · {o.modalidades.join(', ')||'sem modalidades'} · {o.maxEntregadores} entregadores · até {o.maxPedidosAbertos} pedidos</Text>
+      <Text style={estilos.suave}>Revisão externa: {o.revisaoJuridicaExterna?'registrada':'pendente'} · atualizado {new Date(o.atualizadoEm).toLocaleString('pt-BR')}</Text>
+      <Botao titulo="Editar cidade" variante="secundario" aoTocar={()=>carregar(o)} />
+    </View>)}
+  </>;
+}
+
+function PixPendente({ loja, aoValidar }: { loja: MinhaLoja; aoValidar: () => void }) {
+  const [erro, setErro] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  async function validar() {
+    setErro('');
+    setOcupado(true);
+    try {
+      await validarPixLoja(loja.id);
+      aoValidar();
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+  return (
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>{loja.nome}</Text>
+      <Text style={estilos.suave}>{loja.tipoDocumento} {mascararDocumento(loja.documento)}</Text>
+      <Text style={estilos.suave}>Pix {loja.recebimento.tipo === 'PIX' ? loja.recebimento.chave : 'não informado'}</Text>
+      <Text style={estilos.suave}>Compare a titularidade com o cadastro da empresa antes de confirmar.</Text>
+      <Botao titulo="Marcar chave conferida" aoTocar={validar} carregando={ocupado} />
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
+function Contestacao({ caso }: { caso: ContestacaoAdmin }) {
+  return (
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>{caso.nome_fantasia ?? 'Loja não localizada'}{caso.numero ? ` · pedido nº ${caso.numero}` : ''}</Text>
+      {!!caso.valor_centavos && <Text style={estilos.valor}>{formatarReais(caso.valor_centavos)}</Text>}
+      <Text style={estilos.suave}>Caso {caso.mp_caso_id} · pagamento {caso.mp_pagamento_id}</Text>
+      {!!caso.motivo && <Text style={estilos.suave}>Motivo: {caso.motivo}</Text>}
+      {!!caso.prazo_resposta && <Text style={estilos.suave}>Prazo: {caso.prazo_resposta}</Text>}
+      <Text style={estilos.suave}>Repasse: {caso.repasse_status ?? 'não criado'} · sem estorno automático adicional.</Text>
+    </View>
+  );
+}
+
+/** Confira a CNH e a placa nos documentos antes de aprovar; a chave Pix precisa ser do CPF do entregador. */
+function EntregadorEmAnalise({ entregador: e, aoDecidir }: { entregador: EntregadorAdmin; aoDecidir: () => void }) {
+  const [motivo, setMotivo] = useState('');
+  const [erro, setErro] = useState('');
+  const decidir = async (decisao: 'APROVADO' | 'REPROVADO') => {
+    setErro('');
+    try {
+      await decidirEntregador(e.id, decisao, motivo);
+      aoDecidir();
+    } catch (x) {
+      setErro(mensagemDeErro(x));
+    }
+  };
+  const obrigatorios = ['IDENTIDADE_FRENTE','IDENTIDADE_VERSO','SELFIE','COMPROVANTE_ENDERECO', ...(e.veiculo === 'MOTO' || e.veiculo === 'CARRO' ? ['CNH_FRENTE','CRLV'] : []), ...(e.veiculo === 'MOTO' ? ['CURSO_MOTOFRETE'] : [])];
+  const aprovados = obrigatorios.every((tipo) => e.documentos.some((d) => d.tipo === tipo && d.situacao === 'APROVADO'));
+  return (
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>{e.nome}</Text>
+      <Text style={estilos.suave}>
+        CPF {e.cpf} · {e.email} · {e.celular}
+      </Text>
+      <Text style={estilos.suave}>
+        {ROTULO_VEICULO[e.veiculo]}
+        {e.placa ? ` · placa ${e.placa} · CNH ${e.cnh} (${e.categoriaCnh}) desde ${e.primeiraHabilitacao}` : ''}
+      </Text>
+      <Text style={estilos.suave}>Pix: {e.chavePix}</Text>
+      <Text style={estilos.titulo}>Documentos para revisão</Text>
+      {e.documentos.length === 0 ? <Text style={estilos.suave}>Nenhum documento enviado.</Text> : e.documentos.map((d) => <DocumentoEntregador key={d.tipo} id={e.id} tipo={d.tipo} situacao={d.situacao} motivoAtual={d.motivo} aoAtualizar={aoDecidir} />)}
+      <Botao titulo="Aprovar entregador" desativado={!aprovados} aoTocar={() => decidir('APROVADO')} />
+      {!aprovados && <Text style={estilos.suave}>A aprovação do cadastro libera depois que todos os documentos obrigatórios forem aprovados.</Text>}
+      <Campo rotulo="Motivo (para reprovar)" valor={motivo} aoMudar={setMotivo} />
+      <Botao titulo="Reprovar" variante="texto" aoTocar={() => decidir('REPROVADO')} />
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
+const rotulosDocumento: Record<string,string> = { IDENTIDADE_FRENTE:'Identidade — frente', IDENTIDADE_VERSO:'Identidade — verso', SELFIE:'Selfie', COMPROVANTE_ENDERECO:'Comprovante de endereço', CNH_FRENTE:'CNH — frente', CRLV:'CRLV do veículo', CURSO_MOTOFRETE:'Curso de motofrete' };
+function DocumentoEntregador({ id, tipo, situacao, motivoAtual, aoAtualizar }: { id:string; tipo:string; situacao:string; motivoAtual:string|null; aoAtualizar:()=>void }) {
+  const [imagem,setImagem] = useState<{mime:string;imagemBase64:string}|null>(null);
+  const [motivo,setMotivo] = useState('');
+  const [erro,setErro] = useState('');
+  const [ocupado,setOcupado] = useState(false);
+  const [visivel,setVisivel] = useState(false);
+  async function abrir() {
+    setErro(''); setVisivel(true);
+    if (imagem) return;
+    try { setImagem(await documentoEntregadorAdmin(id,tipo)); } catch (e) { setErro(mensagemDeErro(e)); }
+  }
+  async function revisar(decisao:'APROVADO'|'CORRECAO') {
+    setErro(''); setOcupado(true);
+    try { await decidirDocumentoEntregador(id,tipo,decisao,motivo); setVisivel(false); aoAtualizar(); }
+    catch(e) { setErro(mensagemDeErro(e)); }
+    finally { setOcupado(false); }
+  }
+  return <View style={estilos.docLinha}>
+    <View style={{flex:1}}><Text style={estilos.suave}>{rotulosDocumento[tipo] ?? tipo}</Text><Text style={estilos.suave}>{situacao === 'APROVADO' ? 'Aprovado' : situacao === 'CORRECAO' ? `Correção: ${motivoAtual ?? 'solicitar nova imagem'}` : 'Aguardando análise'}</Text></View>
+    <Botao titulo="Revisar" variante="secundario" aoTocar={() => void abrir()} />
+    <Modal visible={visivel} transparent animationType="slide" onRequestClose={() => setVisivel(false)}>
+      <View style={estilos.modalFundo}><View style={estilos.modalCartao}>
+        <Text style={estilos.titulo}>{rotulosDocumento[tipo] ?? tipo}</Text>
+        {imagem ? <Image source={{uri:`data:${imagem.mime};base64,${imagem.imagemBase64}`}} resizeMode="contain" style={estilos.imagemDoc} /> : <Text style={estilos.suave}>Carregando imagem protegida…</Text>}
+        <Campo rotulo="Motivo, se precisar de correção" valor={motivo} aoMudar={setMotivo} />
+        {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+        <Botao titulo="Aprovar documento" carregando={ocupado} desativado={!imagem} aoTocar={() => void revisar('APROVADO')} />
+        <Botao titulo="Solicitar correção" variante="secundario" carregando={ocupado} desativado={!imagem} aoTocar={() => void revisar('CORRECAO')} />
+        <Botao titulo="Fechar" variante="texto" aoTocar={() => setVisivel(false)} />
+      </View></View>
+    </Modal>
+  </View>;
+}
+
+function LojaEmAnalise({ loja, aoDecidir }: { loja: MinhaLoja; aoDecidir: () => void }) {
+  const [motivo, setMotivo] = useState('');
+  const [erro, setErro] = useState('');
+  const decidir = async (aprovar: boolean) => {
+    setErro('');
+    try {
+      await decidirLoja(loja.id, aprovar, motivo);
+      aoDecidir();
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+    }
+  };
+  return (
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>{loja.nome}</Text>
+      <Text style={estilos.suave}>
+        {loja.razaoSocial} · {loja.tipoDocumento} {mascararDocumento(loja.documento)}
+      </Text>
+      <Text style={estilos.suave}>
+        {loja.endereco.logradouro}, {loja.endereco.numero} · {loja.endereco.bairro}, {loja.endereco.cidade}/{loja.endereco.uf}
+      </Text>
+      <Text style={estilos.suave}>
+        Recebimento: {loja.recebimento.tipo === 'PIX' ? `Pix ${loja.recebimento.chave}` : `Banco ${loja.recebimento.banco} ag. ${loja.recebimento.agencia} conta ${loja.recebimento.conta}`}
+      </Text>
+      <Botao titulo="Aprovar" aoTocar={() => decidir(true)} />
+      <Campo rotulo="Motivo (para reprovar)" valor={motivo} aoMudar={setMotivo} />
+      <Botao titulo="Reprovar" variante="texto" aoTocar={() => decidir(false)} />
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
+function Repasse({ repasse: r, aoPagar }: { repasse: RepasseAdmin; aoPagar: () => void }) {
+  const [comprovante, setComprovante] = useState('');
+  const [erro, setErro] = useState('');
+  return (
+    <View style={estilos.cartao}>
+      <Text style={estilos.titulo}>
+        {r.nome_fantasia} · pedido nº {r.numero}
+      </Text>
+      <Text style={estilos.valor}>{formatarReais(r.valor_centavos)}</Text>
+      <Text style={estilos.suave}>Previsto para {r.previsto_para.split('-').reverse().join('/')}</Text>
+      <Text style={estilos.suave}>
+        Para: {r.recebimento.tipo === 'PIX' ? `Pix ${r.recebimento.chave}` : `Banco ${r.recebimento.banco} ag. ${r.recebimento.agencia} conta ${r.recebimento.conta}`}
+      </Text>
+      <Campo rotulo="Comprovante (ID do Pix)" valor={comprovante} aoMudar={setComprovante} />
+      <Botao
+        titulo="Marcar como pago"
+        variante="secundario"
+        aoTocar={async () => {
+          setErro('');
+          try {
+            await marcarRepassePago(r.id, comprovante);
+            aoPagar();
+          } catch (e) {
+            setErro(mensagemDeErro(e));
+          }
+        }}
+      />
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
+const estilos = StyleSheet.create({
+  secao: { fontSize: fonte.media + 1, fontWeight: '800', color: cores.azulEscuro, marginTop: 4 },
+  cartao: { backgroundColor: cores.branco, borderRadius: raio.lg, padding: 14, gap: 6, borderWidth: 1, borderColor: cores.borda },
+  titulo: { fontWeight: '800', color: cores.texto, fontSize: fonte.normal + 1 },
+  valor: { fontWeight: '800', color: cores.azulEscuro, fontSize: fonte.titulo },
+  suave: { color: cores.textoSuave },
+  erro: { color: cores.erro },
+  docLinha: { flexDirection:'row', alignItems:'center', gap:8, paddingVertical:6, borderTopWidth:1, borderTopColor:cores.borda },
+  modalFundo: { flex:1, backgroundColor:'rgba(3,14,44,0.75)', justifyContent:'center', padding:18 },
+  modalCartao: { backgroundColor:cores.branco, borderRadius:raio.lg, padding:16, gap:10, maxHeight:'95%' },
+  imagemDoc: { width:'100%', height:360, backgroundColor:cores.fundo, borderRadius:raio.md },
+  opcaoCidade:{padding:12,borderWidth:1,borderColor:cores.borda,borderRadius:raio.md,backgroundColor:cores.fundo},
+  linha:{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'},
+  tag:{paddingVertical:8,paddingHorizontal:10,borderRadius:raio.md,borderWidth:1,borderColor:cores.borda,backgroundColor:cores.branco},
+  tagAtiva:{backgroundColor:cores.azulEscuro,borderColor:cores.azulEscuro},
+  tagTexto:{color:cores.texto,fontSize:fonte.pequena,fontWeight:'700'},
+  tagTextoAtivo:{color:cores.branco,fontSize:fonte.pequena,fontWeight:'700'},
+  diaOperacao:{borderTopWidth:1,borderTopColor:cores.borda,paddingTop:8},
+});
