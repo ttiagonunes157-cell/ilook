@@ -1,0 +1,49 @@
+# iLook staging. Both resources stay on the free plan until a human changes the
+# plans in this file or in the Render Dashboard.
+services:
+  - type: web
+    name: ilook-api-staging
+    runtime: docker
+    branch: main
+    region: virginia
+    plan: free
+    numInstances: 1
+    # Prevent later Git pushes from automatically deploying. Initial Blueprint
+    # creation still provisions the service and can start its first deployment.
+    autoDeployTrigger: 'off'
+    # Paths are relative to the repository root, which is also the Docker context.
+    dockerfilePath: apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /pronto
+    envVars:
+      - key: NODE_ENV
+        value: staging
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ilook-staging-db
+          property: connectionString
+      # Render internal Postgres supports TLS with a self-signed certificate.
+      # The API keeps TLS enabled and skips certificate verification for this link.
+      - key: DATABASE_SSL_SEM_VERIFICAR
+        value: '1'
+      - key: CHAVE_DADOS
+        sync: false
+      - key: MERCADOPAGO_ACCESS_TOKEN
+        sync: false
+      - key: MERCADOPAGO_WEBHOOK_SECRET
+        sync: false
+      - key: URL_RETORNO_CHECKOUT
+        sync: false
+      - key: URL_RETORNO_ASSINATURA
+        sync: false
+      - key: TAXA_PAGAMENTO_ONLINE_BPS
+        sync: false
+      - key: SAQUES_PIX_HABILITADOS
+        value: '0'
+
+databases:
+  - name: ilook-staging-db
+    region: virginia
+    plan: free
+    # Limit external IP connections; the API reaches this DB over Render's private network.
+    ipAllowList: []
