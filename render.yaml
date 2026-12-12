@@ -27,17 +27,12 @@ services:
       - key: DATABASE_SSL_SEM_VERIFICAR
         value: '1'
       - key: CHAVE_DADOS
-        sync: false
-      - key: MERCADOPAGO_ACCESS_TOKEN
-        sync: false
-      - key: MERCADOPAGO_WEBHOOK_SECRET
-        sync: false
-      - key: URL_RETORNO_CHECKOUT
-        sync: false
-      - key: URL_RETORNO_ASSINATURA
-        sync: false
+        generateValue: true
+      # Add Mercado Pago test credentials and return URLs in the Render service
+      # environment after the staging domain exists. Without credentials, the
+      # API starts but payment/subscription creation stays blocked.
       - key: TAXA_PAGAMENTO_ONLINE_BPS
-        sync: false
+        value: '0'
       - key: SAQUES_PIX_HABILITADOS
         value: '0'
 

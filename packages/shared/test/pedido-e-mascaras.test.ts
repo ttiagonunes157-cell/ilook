@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   acoesDisponiveis,
   calcularDivisao,
+  calcularTaxaPagamentoOnlineCentavos,
   calcularTaxaEntrega,
   codigoConfere,
   efeitoFinanceiro,
@@ -119,7 +120,8 @@ test('taxa de entrega', () => {
 });
 
 test('divisão do pagamento soma o total', () => {
-  const d = calcularDivisao({ subtotalCentavos: 10000, taxaEntregaCentavos: 800, acrescimoEntregadorCentavos: 200, comissaoBps: 500 });
+  assert.equal(calcularTaxaPagamentoOnlineCentavos(10000, 0), 0, 'zero pontos-base não adiciona taxa comercial');
+  const d = calcularDivisao({ subtotalCentavos: 10000, taxaEntregaCentavos: 800, acrescimoEntregadorCentavos: 200, comissaoBps: 500, taxaPagamentoOnlineBps: 0 });
   assert.deepEqual(d, { totalCentavos: 10800, lojaCentavos: 9300, entregadorCentavos: 1000, plataformaCentavos: 500 });
   assert.equal(d.lojaCentavos + d.entregadorCentavos + d.plataformaCentavos, d.totalCentavos);
   assert.throws(() => calcularDivisao({ subtotalCentavos: 100, taxaEntregaCentavos: 800, acrescimoEntregadorCentavos: 200, comissaoBps: 500 }));

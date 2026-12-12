@@ -3,11 +3,11 @@
 ## Preparação feita no repositório
 
 - A API é Node.js 22 + TypeScript/ESM, servida por Fastify 5.
-- PostgreSQL é o banco para homologação/produção (`pg`, conexão TLS com validação do certificado). PGlite é apenas o banco local/testes. Em `staging`, `DATABASE_URL` e `CHAVE_DADOS` são obrigatórios.
+- PostgreSQL é o banco para homologação/produção (`pg`, conexão TLS com validação do certificado). PGlite é apenas o banco local/testes. Em `staging`, `DATABASE_URL` e `CHAVE_DADOS` são obrigatórios; esta configuração Render gera a chave.
 - `apps/api/Dockerfile` permite hospedar a API a partir da raiz do monorepo, pois ela importa `packages/shared`.
 - `GET /saude` é liveness. `GET /pronto` consulta o PostgreSQL e responde 503 se ele não estiver acessível; configure o health check HTTP do host para `/pronto`.
 - O servidor aplica cada migração SQL pendente em uma transação antes de escutar a porta. Os arquivos são `src/banco/migracoes/*.sql` e são registrados pelo nome em `migracoes`.
-- `staging` mantém HSTS, CORS com allowlist, erros sem detalhes, proxy confiável configurável e rotas `/dev/*` desativadas. Usa integrações externas reais configuradas com credenciais de teste. Credenciais de Payouts/saques são recusadas nesse ambiente.
+- `staging` mantém HSTS, CORS com allowlist, erros sem detalhes, proxy confiável configurável e rotas `/dev/*` desativadas. Pode iniciar sem credenciais Mercado Pago e sem URLs de retorno. Nesse estado não cria pagamentos nem novas assinaturas, rejeita webhooks sem segredo e não usa o provedor fictício. Credenciais de Payouts/saques são recusadas nesse ambiente.
 
 ## Limites operacionais para o piloto
 
@@ -17,12 +17,12 @@ Use um banco PostgreSQL novo e vazio para homologação. Não restaure nem copie
 
 ## Deploy sugerido: Render
 
-1. Crie um PostgreSQL pago e um Web Service no **mesmo workspace e região** para a conexão privada. Escolha região disponível e confirme a latência a partir do Brasil; atualmente o catálogo do Render não lista região no Brasil.
+1. O Blueprint do repositório define o PostgreSQL e o Web Service no plano gratuito e na mesma região para a conexão privada. Use isso somente para testes temporários: o PostgreSQL gratuito expira 30 dias após a criação, tem limite de 1 GB e não oferece backups; o Web Service gratuito dorme após 15 minutos sem tráfego e pode levar cerca de um minuto para acordar. Confira limites e disponibilidade no Render antes de criar os recursos. Escolha região disponível e confirme a latência a partir do Brasil; atualmente o catálogo do Render não lista região no Brasil.
 2. Conecte o repositório no painel do Render. Defina a raiz do repositório como contexto Docker, `apps/api/Dockerfile` como Dockerfile e não configure um build command adicional.
 3. Defina o health check HTTP como `/pronto`. O container ou host injeta `PORT`; a API escuta em `0.0.0.0`.
 4. Crie primeiro o banco de homologação e configure o `DATABASE_URL` usando a URL interna/privada fornecida pelo Render. Na conexão interna do Render, se exigir TLS, use `sslmode=require` e `DATABASE_SSL_SEM_VERIFICAR=1`: o TLS continua cifrando o tráfego, mas o certificado interno autoassinado não é validado. Para uma URL externa com certificado público confiável, deixe `DATABASE_SSL_SEM_VERIFICAR` vazio e use `sslmode=require`; prefira a conexão interna do mesmo workspace/região.
-5. Cadastre os segredos diretamente no painel do host. Use `NODE_ENV=staging`, `SAQUES_PIX_HABILITADOS=0` e somente credenciais sandbox do Mercado Pago. Não configure token ou chave privada de Payouts.
-6. O endereço HTTPS do serviço é criado pelo host. Depois que ele existir, use-o no painel do Mercado Pago como `https://<endereço-gerado>/webhooks/mercadopago`, nos callbacks aplicáveis e no EAS. Não substitua `<endereço-gerado>` por um valor inventado.
+5. A API pode ser criada primeiro sem as integrações financeiras. Depois de obter o domínio HTTPS e decidir os destinos de retorno, cadastre no painel do serviço as credenciais sandbox reais do Mercado Pago e as URLs aplicáveis. Até então pagamentos e novas assinaturas ficam bloqueados e webhook sem assinatura secreta recebe 503. Use `SAQUES_PIX_HABILITADOS=0`; não configure token ou chave privada de Payouts.
+6. O endereço HTTPS do serviço é criado pelo host. Depois que ele existir, configure no painel do Mercado Pago a URL de webhook `https://<endereço-gerado>/webhooks/mercadopago`. Essa URL é diferente de `URL_RETORNO_CHECKOUT` e `URL_RETORNO_ASSINATURA`, que devem apontar para uma página do app/site ou deep link. Configure também a origem da API no EAS. Não substitua `<endereço-gerado>` nem os destinos de retorno por valores inventados.
 7. Confira logs de inicialização, nomes das migrações aplicadas e `GET /pronto`; depois valide os webhooks apenas com contas e pagamentos de teste.
 
 O disco local do container é efêmero. Os dados persistentes pertencem ao PostgreSQL; não dependa de arquivos locais para fotos, chaves ou estado. O projeto usa base64 no banco para algumas imagens e não tem um armazenamento externo de objetos configurado.
@@ -36,12 +36,12 @@ Defina no painel do host, nunca em arquivo versionado:
 | `NODE_ENV` | `staging` |
 | `PORT` | Injetada pelo host; não fixar se o host fornecer uma |
 | `DATABASE_URL` | URL privada do PostgreSQL exclusivo de homologação |
-| `MERCADOPAGO_ACCESS_TOKEN` | Token de teste da aplicação/conta de teste |
-| `MERCADOPAGO_WEBHOOK_SECRET` | Segredo do webhook de teste do Mercado Pago |
-| `CHAVE_DADOS` | Base64 de 32 bytes, gerada localmente e guardada fora do Git |
-| `URL_RETORNO_CHECKOUT` | Página HTTPS válida que continue o fluxo do comprador |
-| `URL_RETORNO_ASSINATURA` | Página HTTPS válida para retorno da autorização de assinatura |
-| `TAXA_PAGAMENTO_ONLINE_BPS` | Decisão explícita em pontos-base; ainda pendente de definição do negócio |
+| `MERCADOPAGO_ACCESS_TOKEN` | Opcional na criação inicial; adicione token sandbox real no Render para habilitar chamadas de pagamento |
+| `MERCADOPAGO_WEBHOOK_SECRET` | Opcional na criação inicial; adicione o segredo do webhook de teste no Render para autenticar notificações |
+| `CHAVE_DADOS` | Gerada pelo Render Blueprint (`generateValue`); Base64 decodificado em 32 bytes. Preserve e faça backup seguro, pois cifrará os dados persistidos |
+| `URL_RETORNO_CHECKOUT` | Opcional em staging; destino de retorno do Checkout Pro para sucesso, pendência e falha. Pode ser página controlada pela aplicação ou deep link mobile. Não é o webhook; sem ela o checkout ainda pode ser criado, mas não há destino de retorno configurado |
+| `URL_RETORNO_ASSINATURA` | Opcional para iniciar o serviço; necessária para criar nova assinatura recorrente, pois é enviada como `back_url` da preapproval. Defina o destino HTTPS real depois que o app/site tiver endereço |
+| `TAXA_PAGAMENTO_ONLINE_BPS` | `0` no Blueprint de staging (sem taxa adicional fictícia); produção continua exigindo valor explicitamente definido |
 | `URL_PUBLICA_API` | HTTPS do host, depois de gerado; usado para formar callbacks de payout quando habilitados fora da homologação |
 | `ORIGENS_PERMITIDAS` | Origens HTTPS exatas do painel web, separadas por vírgula; não é necessária para chamadas nativas dos apps |
 | `PROXIES_CONFIAVEIS` | Número de proxies confirmado para o host (padrão atual: 1 em `staging`) |
@@ -62,19 +62,15 @@ Defina no painel do host, nunca em arquivo versionado:
 | `ROTAS_DEV` | Apenas desenvolvimento/teste; `staging` desativa `/dev/*` independentemente do valor |
 | `MP_TESTE_EMAIL_COMPRADOR` | Apenas scripts locais de teste de assinatura; e-mail de conta compradora de teste, não precisa no serviço hospedado |
 
+As variáveis externas omitidas do Blueprint podem ser adicionadas depois em **Render > serviço > Environment**; o Render preserva variáveis definidas no painel quando elas não aparecem no YAML. Salve/aplique a alteração para reiniciar o serviço com os novos valores.
+
 `MERCADOPAGO_PAYOUTS_ACCESS_TOKEN`, `MERCADOPAGO_PAYOUTS_PRIVATE_KEY`, `MERCADOPAGO_PAYOUTS_WEBHOOK_URL` e `SAQUES_PIX_HABILITADOS=1` não devem ser usados em homologação. O modo de homologação rejeita configuração de transferências reais.
 
 `DATABASE_CA_CERT` só é necessário se o provedor fornecer CA própria. `DATABASE_SSL_SEM_VERIFICAR=1` reduz a verificação TLS e deve permanecer desligada. `PASTA_DADOS_LOCAIS` é somente para PGlite local.
 
-### Gerar `CHAVE_DADOS` no Windows
+### `CHAVE_DADOS` gerada pelo Render
 
-Em PowerShell, dentro de `apps/api`, gere e copie o resultado diretamente para o gerenciador de segredos do host. Não o cole em chat, terminal compartilhado, Git ou `apps/api/.env` versionado:
-
-```powershell
-node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
-```
-
-Guarde uma cópia segura antes de subir dados; esta chave deve permanecer a mesma ao longo da vida do banco.
+O Blueprint usa `generateValue: true`, gerando um valor aleatório no Render sem pedir um valor durante a configuração. A API decodifica Base64 e exige exatamente 32 bytes. O valor permanece associado ao serviço em deploys seguintes; não o regenere nem substitua após gravar dados. Salve uma cópia segura antes de usar dados de homologação.
 
 ## Migrações, CORS, erros e logs
 

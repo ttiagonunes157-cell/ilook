@@ -1,7 +1,7 @@
 import { planoPorId, type IdPlano } from '@ilook/shared';
 import type { Banco, Linha } from '../banco';
 import type { Config } from '../config';
-import { conflito, naoEncontrado } from '../erros';
+import { conflito, ErroHttp, naoEncontrado } from '../erros';
 import type { ClienteMercadoPago } from '../mercadopago/cliente';
 import { lojaDoUsuario } from './lojas';
 
@@ -14,6 +14,10 @@ type ContextoAssinatura = {
 
 /** A assinatura só é criada depois da aprovação e só cobra após o lojista autorizar no checkout. */
 export async function iniciarAssinatura(ctx: ContextoAssinatura, usuarioId: string) {
+  if (!ctx.mp.ficticio) {
+    const faltando = [!ctx.config.mpAccessToken && 'MERCADOPAGO_ACCESS_TOKEN', !ctx.config.mpWebhookSecret && 'MERCADOPAGO_WEBHOOK_SECRET'].filter(Boolean);
+    if (faltando.length) throw new ErroHttp(503, `Assinaturas indisponíveis: configure ${faltando.join(' e ')} no ambiente da API.`);
+  }
   const loja = await lojaDoUsuario(ctx.banco, usuarioId);
   if (loja.situacao !== 'APROVADA') throw conflito('A assinatura fica disponível depois da aprovação da loja.');
   const plano = planoPorId(loja.plano as IdPlano);
@@ -26,6 +30,9 @@ export async function iniciarAssinatura(ctx: ContextoAssinatura, usuarioId: stri
   if (existente?.status === 'ATIVA') return { status: 'ATIVA', checkoutUrl: null, mensalidadeCentavos: existente.valor_centavos };
   if (existente && ['PENDENTE', 'AGUARDANDO_PAGAMENTO', 'EM_TOLERANCIA'].includes(existente.status) && existente.checkout_url) {
     return { status: existente.status, checkoutUrl: existente.checkout_url, mensalidadeCentavos: existente.valor_centavos };
+  }
+  if (!ctx.mp.ficticio && !ctx.config.urlRetornoAssinatura) {
+    throw new ErroHttp(503, 'Não é possível iniciar uma nova assinatura: configure uma URL_RETORNO_ASSINATURA HTTPS no ambiente da API.');
   }
   if (existente?.mp_assinatura_id && existente.status === 'SUSPENSA') {
     try {

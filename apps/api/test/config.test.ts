@@ -36,14 +36,37 @@ test('produção: exige banco, Mercado Pago, URLs de retorno HTTPS e a tarifa on
 });
 
 test('desenvolvimento: URL de retorno em branco no .env não vira endereço vazio para o Mercado Pago', () => {
-  // Foi o que aconteceu no teste real: "URL_RETORNO_CHECKOUT=" em branco e o Mercado Pago respondeu "back_url is required".
   const c = lerConfig({ NODE_ENV: 'development', URL_RETORNO_CHECKOUT: '', URL_RETORNO_ASSINATURA: '  ', URL_PUBLICA_API: '' });
-  assert.equal(c.urlRetornoAssinatura, 'https://www.mercadopago.com.br');
+  assert.equal(c.urlRetornoAssinatura, '', 'não inventa nem reutiliza uma URL de checkout como retorno de assinatura');
   assert.equal(c.urlRetornoCheckout, '');
   assert.equal(c.urlPublicaApi, '');
   assert.equal(c.mpPayoutsWebhookUrl, '');
-  assert.equal(lerConfig({ URL_RETORNO_CHECKOUT: 'https://ilook.exemplo/volta' }).urlRetornoAssinatura, 'https://ilook.exemplo/volta');
+  assert.equal(lerConfig({ URL_RETORNO_CHECKOUT: 'https://ilook.exemplo/volta' }).urlRetornoAssinatura, '', 'retornos são independentes');
   assert.equal(lerConfig({ URL_RETORNO_ASSINATURA: 'https://ilook.exemplo/loja' }).urlRetornoAssinatura, 'https://ilook.exemplo/loja');
+});
+
+test('homologação: inicia sem Mercado Pago/URLs, exige banco e chave, e usa taxa zero por padrão', () => {
+  const c = lerConfig({
+    NODE_ENV: 'staging',
+    DATABASE_URL: 'postgres://staging',
+    CHAVE_DADOS: Buffer.alloc(32, 7).toString('base64'),
+    SAQUES_PIX_HABILITADOS: '0',
+  });
+  assert.equal(c.ambiente, 'staging');
+  assert.equal(c.mpFicticio, false, 'homologação nunca usa o provedor fictício');
+  assert.equal(c.mpAccessToken, '');
+  assert.equal(c.mpWebhookSecret, '');
+  assert.equal(c.urlRetornoCheckout, '');
+  assert.equal(c.urlRetornoAssinatura, '');
+  assert.equal(c.taxaPagamentoOnlineBps, 0);
+  assert.equal(c.saquesPixHabilitados, false);
+  assert.equal(c.rotasDev, false);
+  assert.throws(() => lerConfig({ NODE_ENV: 'staging', CHAVE_DADOS: Buffer.alloc(32).toString('base64') }), /DATABASE_URL/);
+  assert.throws(() => lerConfig({ NODE_ENV: 'staging', DATABASE_URL: 'postgres://staging' }), /CHAVE_DADOS/);
+  assert.throws(() => lerConfig({
+    NODE_ENV: 'staging', DATABASE_URL: 'postgres://staging', CHAVE_DADOS: Buffer.alloc(32).toString('base64'),
+    URL_RETORNO_ASSINATURA: 'http://localhost:8081',
+  }), /URL_RETORNO_ASSINATURA/);
 });
 
 test('intervalo da conferência das mensalidades: 2 min por padrão, entre 1 e 60', () => {

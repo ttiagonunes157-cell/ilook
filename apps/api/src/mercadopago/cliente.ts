@@ -146,6 +146,9 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
   ) {}
 
   private async chamar(metodo: string, caminho: string, corpo?: unknown, chaveIdempotencia?: string, extras: Record<string, string> = {}) {
+    if (!this.accessToken.trim()) {
+      throw new ErroMercadoPago(503, { message: 'Integração Mercado Pago não configurada: adicione MERCADOPAGO_ACCESS_TOKEN no ambiente da API.' });
+    }
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.accessToken}`,
       'Content-Type': 'application/json',

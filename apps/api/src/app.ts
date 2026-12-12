@@ -643,6 +643,10 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
 
   // ---------------------------------------------------------------- Webhook do Mercado Pago
   app.post<{ Querystring: Record<string, string | undefined> }>('/webhooks/mercadopago', async (req, reply) => {
+    if (!config.mpWebhookSecret) {
+      req.log.warn('webhook do Mercado Pago recusado: assinatura secreta ainda não configurada');
+      return reply.code(503).send({ erro: 'Webhook Mercado Pago ainda não configurado: adicione MERCADOPAGO_WEBHOOK_SECRET no ambiente da API.' });
+    }
     const corpo = (req.body ?? {}) as { id?: unknown; type?: string; action?: string; date_created?: string; data?: { id?: unknown } };
     // Só vale o id que está na URL (é ele que a assinatura protege). Id só no corpo, ou diferente da URL: recusado.
     const dataId = typeof req.query['data.id'] === 'string' ? req.query['data.id'] : undefined;
@@ -662,6 +666,10 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     if (!valida) {
       req.log.warn({ dataId }, 'webhook com assinatura inválida');
       return reply.code(401).send({ erro: 'Assinatura inválida.' });
+    }
+    if (!config.mpAccessToken && !mp.ficticio) {
+      req.log.warn({ dataId }, 'webhook do Mercado Pago autenticado, mas o Access Token ainda não está configurado');
+      return reply.code(503).send({ erro: 'Processamento Mercado Pago ainda não configurado: adicione MERCADOPAGO_ACCESS_TOKEN no ambiente da API.' });
     }
     // Identifica o evento para não processar duas vezes. Notificação de "order" não traz "id" no corpo:
     // usa tipo + id + ação + data do evento (reenvios do mesmo evento trazem os mesmos valores).

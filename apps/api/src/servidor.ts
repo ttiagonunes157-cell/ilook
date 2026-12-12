@@ -37,6 +37,7 @@ const app = await construirApp({ banco, mp, payouts, push, config, logger: true 
 if (aplicadas.length) app.log.info({ aplicadas }, 'migrações aplicadas');
 if (!config.databaseUrl) app.log.warn(`Banco embutido (PGlite) em ${config.pastaDadosLocais}. Só para desenvolvimento.`);
 if (mp.ficticio) app.log.warn('Mercado Pago FICTÍCIO: nenhum pagamento é real. Defina MERCADOPAGO_ACCESS_TOKEN para usar o sandbox.');
+if (!config.mpAccessToken || !config.mpWebhookSecret) app.log.warn('Mercado Pago indisponível: configure Access Token e assinatura secreta no ambiente para habilitar pagamentos e webhooks.');
 if (!config.googleMapsChave) app.log.warn('Sem GOOGLE_MAPS_API_KEY: taxa por distância só estima pela linha reta quando os pontos são conhecidos.');
 if (!payouts) app.log.warn('Payouts automáticos desligados: configure a aplicação própria do Mercado Pago Payouts e a URL HTTPS do webhook.');
 
@@ -48,7 +49,7 @@ const tarefaFinanceira = async () => {
   rodando = true;
   try {
     // Primeiro confere as mensalidades no Mercado Pago (avisos que não chegaram), depois aplica prazos.
-    await conferirAssinaturasPendentes({ banco, mp, config, log: app.log });
+    if (config.mpAccessToken && config.mpWebhookSecret) await conferirAssinaturasPendentes({ banco, mp, config, log: app.log });
     await suspenderAssinaturasVencidas(banco);
     await processarFilaRepasses({ banco, payouts, config, log: app.log });
     await processarFilaSaques({ banco, payouts, config, log: app.log });

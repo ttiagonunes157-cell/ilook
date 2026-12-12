@@ -24,7 +24,7 @@ export type Config = {
   diasToleranciaAssinatura: number;
   /** De quanto em quanto tempo (minutos) o servidor confere no Mercado Pago as mensalidades ainda não ativas. */
   minutosConferenciaAssinatura: number;
-  /** Sem token do Mercado Pago em desenvolvimento, usa um Mercado Pago fictício (nunca em produção). */
+  /** Sem token do Mercado Pago, só desenvolvimento/testes usam cliente fictício; staging/prod ficam sem pagamentos. */
   mpFicticio: boolean;
   /** Para onde o Checkout Pro devolve o cliente depois de pagar com cartão. */
   urlRetornoCheckout: string;
@@ -85,9 +85,8 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
       (preenchida(env.URL_PUBLICA_API) ? `${preenchida(env.URL_PUBLICA_API)!.replace(/\/+$/, '')}/webhooks/mercadopago/payouts` : ''),
     saquesPixHabilitados: env.SAQUES_PIX_HABILITADOS === '1',
     urlPublicaApi: preenchida(env.URL_PUBLICA_API) ?? '',
-    // O Mercado Pago exige um endereço de retorno na assinatura; em branco no .env, usa a página do Mercado Pago (só fora de produção).
-    urlRetornoAssinatura:
-      preenchida(env.URL_RETORNO_ASSINATURA) ?? preenchida(env.URL_RETORNO_CHECKOUT) ?? 'https://www.mercadopago.com.br',
+    // URLs de retorno são destinos da aplicação (não webhooks); só usamos valores informados explicitamente.
+    urlRetornoAssinatura: preenchida(env.URL_RETORNO_ASSINATURA) ?? '',
     taxaPagamentoOnlineBps: Number(env.TAXA_PAGAMENTO_ONLINE_BPS ?? 0),
     diasToleranciaAssinatura: Number(env.DIAS_TOLERANCIA_ASSINATURA ?? 7),
     minutosConferenciaAssinatura: Number(preenchida(env.MINUTOS_CONFERENCIA_ASSINATURA) ?? 2),
@@ -115,23 +114,26 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
   if (ambienteSeguro) {
     const faltando = [
       !config.databaseUrl && 'DATABASE_URL',
-      !config.mpAccessToken && 'MERCADOPAGO_ACCESS_TOKEN',
-      !config.mpWebhookSecret && 'MERCADOPAGO_WEBHOOK_SECRET',
     ].filter(Boolean);
+    if (producao) {
+      if (!config.mpAccessToken) faltando.push('MERCADOPAGO_ACCESS_TOKEN');
+      if (!config.mpWebhookSecret) faltando.push('MERCADOPAGO_WEBHOOK_SECRET');
+    }
     if (!config.chaveDados) faltando.push('CHAVE_DADOS');
     if (faltando.length) throw new Error(`Faltam variáveis de ambiente para ${homologacao ? 'homologação' : 'produção'}: ${faltando.join(', ')}`);
-    // Para onde o Mercado Pago devolve o cliente e o lojista: precisa ser um endereço HTTPS de verdade.
-    const retornos = [
-      ['URL_RETORNO_CHECKOUT', env.URL_RETORNO_CHECKOUT],
-      ['URL_RETORNO_ASSINATURA', env.URL_RETORNO_ASSINATURA],
-    ].filter(([, v]) => !v || !v.startsWith('https://'));
+    // Em produção, ambos os retornos são obrigatórios. Em staging podem ficar
+    // vazios até o domínio existir, mas qualquer URL configurada deve ser HTTPS.
+    const retornos: { nome: string; valor: string | undefined; obrigatoria: boolean }[] = [
+      { nome: 'URL_RETORNO_CHECKOUT', valor: env.URL_RETORNO_CHECKOUT, obrigatoria: producao },
+      { nome: 'URL_RETORNO_ASSINATURA', valor: env.URL_RETORNO_ASSINATURA, obrigatoria: producao },
+    ].filter(({ valor, obrigatoria }) => (obrigatoria && !preenchida(valor)) || (preenchida(valor) !== undefined && !preenchida(valor)!.startsWith('https://')));
     if (retornos.length) {
-      throw new Error(`Em ${homologacao ? 'homologação' : 'produção'}, defina com https:// as URLs de retorno: ${retornos.map(([n]) => n).join(', ')}`);
+      throw new Error(`Em ${homologacao ? 'homologação' : 'produção'}, defina com https:// as URLs de retorno: ${retornos.map(({ nome }) => nome).join(', ')}`);
     }
     if (config.urlPublicaApi && !config.urlPublicaApi.startsWith('https://')) throw new Error('URL_PUBLICA_API precisa ser HTTPS em homologação/produção.');
-    // A tarifa online é decisão do negócio: precisa estar escrita no ambiente (mesmo que seja 0).
-    if (env.TAXA_PAGAMENTO_ONLINE_BPS === undefined || env.TAXA_PAGAMENTO_ONLINE_BPS.trim() === '') {
-      throw new Error(`Em ${homologacao ? 'homologação' : 'produção'}, defina TAXA_PAGAMENTO_ONLINE_BPS de propósito (a tarifa online do Ilook ainda precisa ser decidida).`);
+    // Staging começa sem taxa comercial; produção exige a decisão explícita do negócio.
+    if (producao && (env.TAXA_PAGAMENTO_ONLINE_BPS === undefined || env.TAXA_PAGAMENTO_ONLINE_BPS.trim() === '')) {
+      throw new Error('Em produção, defina TAXA_PAGAMENTO_ONLINE_BPS de propósito.');
     }
     if (homologacao && (config.mpPayoutsAccessToken || config.saquesPixHabilitados)) {
       throw new Error('Não configure credenciais de Payouts nem habilite saques Pix em homologação.');

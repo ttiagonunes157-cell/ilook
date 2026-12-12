@@ -540,6 +540,10 @@ export async function criarPedido(ctx: Contexto, cliente: Linha, corpo: any) {
   const { banco, mp, config } = ctx;
   exigir(ehUuid(corpo?.lojaId), 'Loja inválida.');
   exigir(corpo?.pagamento === 'PIX' || corpo?.pagamento === 'CARTAO', 'Escolha Pix ou cartão.');
+  if (!mp.ficticio) {
+    const faltando = [!config.mpAccessToken && 'MERCADOPAGO_ACCESS_TOKEN', !config.mpWebhookSecret && 'MERCADOPAGO_WEBHOOK_SECRET'].filter(Boolean);
+    if (faltando.length) throw new ErroHttp(503, `Pagamentos indisponíveis: configure ${faltando.join(' e ')} no ambiente da API.`);
+  }
   const itensEntrada: ItemEntrada[] = Array.isArray(corpo?.itens) ? corpo.itens : [];
   exigir(itensEntrada.length > 0 && itensEntrada.length <= 50, 'O carrinho está vazio.');
   const tipoEntrega = corpo?.tipoEntrega === 'RETIRADA' ? 'RETIRADA' : 'ENTREGA';

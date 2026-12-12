@@ -136,6 +136,22 @@ test('cliente HTTP: Pix pela API Orders, cartão pelo Checkout Pro, consulta, es
   await assert.rejects(() => comErro.obterCobranca('order', 'ORD1'), ErroMercadoPago);
 });
 
+test('cliente HTTP sem Access Token falha localmente sem chamar a rede', async () => {
+  let chamadas = 0;
+  const mp = new ClienteMercadoPagoHttp('', async () => {
+    chamadas++;
+    return { ok: true, status: 200, json: async () => ({}) };
+  });
+  await assert.rejects(
+    () => mp.criarPix({
+      valorCentavos: 1000, referencia: 'pedido-teste', pagador: { email: 'teste@example.invalid', nome: 'Teste', cpf: '52998224725' },
+      minutosParaPagar: 30, chaveIdempotencia: 'idempotencia-teste',
+    }),
+    (erro: any) => erro instanceof ErroMercadoPago && erro.status === 503,
+  );
+  assert.equal(chamadas, 0);
+});
+
 test('status da API Orders traduzidos conforme a tabela do Mercado Pago', () => {
   const casos: [string, string, string][] = [
     ['processed', 'accredited', 'approved'],
