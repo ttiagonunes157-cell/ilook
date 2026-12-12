@@ -3,7 +3,7 @@
  *   npm run mp:conferir
  *   npm run mp:conferir -- https://seu-endereco.trycloudflare.com
  *
- * 1. O Access Token do .env funciona? De qual conta é?
+ * 1. O Access Token do .env funciona e pertence a uma conta de teste brasileira?
  * 2. A assinatura secreta do webhook está no .env?
  * 3. (Com o endereço público) A internet chega neste servidor, e o webhook recusa aviso sem assinatura?
  *
@@ -24,12 +24,14 @@ async function conferirToken() {
   console.log('\n1. Access Token do Mercado Pago');
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
   if (!token) {
-    falha('MERCADOPAGO_ACCESS_TOKEN está vazio em apps/api/.env. Sem ele o servidor usa o Mercado Pago fictício.');
+    falha('MERCADOPAGO_ACCESS_TOKEN está vazio em apps/api/.env.');
     problemas++;
     return;
   }
   try {
-    const r = await fetch('https://api.mercadopago.com/users/me', { headers: { Authorization: `Bearer ${token}` } });
+    const r = await fetch('https://api.mercadopago.com/users/me', {
+      headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(8_000),
+    });
     const d = (await r.json().catch(() => null)) as Record<string, any> | null;
     if (r.status === 401 || r.status === 403) {
       falha('o Mercado Pago recusou o token. Copie de novo em Suas integrações > sua aplicação > Credenciais.');
@@ -41,15 +43,14 @@ async function conferirToken() {
       problemas++;
       return;
     }
-    ok(`token aceito. Conta ${d.id} (${d.nickname ?? 'sem apelido'}), país ${d.site_id ?? '?'}.`);
-    if (d.site_id && d.site_id !== 'MLB') {
-      aviso('esta conta não é do Brasil (MLB). Pix só funciona em conta brasileira.');
+    if (d.site_id !== 'MLB' || !Array.isArray(d.tags) || !d.tags.includes('test_user')) {
+      falha('não foi possível confirmar uma conta brasileira de teste. Confira as credenciais antes de continuar.');
+      problemas++;
+      return;
     }
-    const tags: string[] = Array.isArray(d.tags) ? d.tags : [];
-    if (tags.includes('test_user')) ok('é uma conta de TESTE: nada é cobrado de verdade.');
-    else aviso('não parece conta de teste. Confira se copiou as credenciais de TESTE (o token de teste também começa com APP_USR).');
-  } catch (erro) {
-    falha(`não foi possível falar com o Mercado Pago (${(erro as Error).message}). Confira a internet.`);
+    ok('credencial local confirmada em conta brasileira de teste.');
+  } catch {
+    falha('não foi possível falar com o Mercado Pago. Confira a internet.');
     problemas++;
   }
 }
@@ -58,12 +59,12 @@ function conferirSegredo() {
   console.log('\n2. Assinatura secreta do webhook');
   const segredo = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
   if (!segredo) {
-    falha('MERCADOPAGO_WEBHOOK_SECRET está vazio. Sem ela o servidor recusa todos os avisos do Mercado Pago (401).');
+    falha('MERCADOPAGO_WEBHOOK_SECRET está vazio no ambiente local.');
     console.log('        Copie em Suas integrações > sua aplicação > Webhooks > Assinatura secreta.');
     problemas++;
     return;
   }
-  ok(`assinatura secreta preenchida (${segredo.length} caracteres).`);
+  ok('assinatura secreta preenchida no ambiente local.');
 }
 
 async function conferirEndereco(endereco: string) {
@@ -82,9 +83,12 @@ async function conferirEndereco(endereco: string) {
       problemas++;
       return;
     }
-    ok(`a internet chega no servidor do Ilook (Mercado Pago ${d.mercadoPago === 'REAL' ? 'de verdade' : 'FICTÍCIO'}).`);
-    if (d.mercadoPago !== 'REAL') {
+    ok('a internet chega no servidor do iLook.');
+    if (d.mercadoPago === 'FICTICIO') {
       aviso('o servidor ligado está com o Mercado Pago fictício. Pare (Ctrl+C) e ligue de novo depois de preencher o .env.');
+      problemas++;
+    } else if (!d.mercadoPago) {
+      aviso('/saude não divulga as credenciais do servidor. Confirme a entrega pelo painel de teste do Mercado Pago.');
     }
     const w = await fetch(`${base}/webhooks/mercadopago?data.id=1&type=payment`, {
       method: 'POST',
@@ -110,7 +114,7 @@ const endereco = process.argv[2] ?? process.env.URL_PUBLICA_API;
 if (endereco) await conferirEndereco(endereco);
 else console.log('\n3. Endereço público: pulado. Rode de novo com o endereço do túnel: npm run mp:conferir -- https://…');
 
-console.log(problemas ? `\n${problemas} problema(s) para resolver.` : '\nTudo certo.');
+console.log(problemas ? `\n${problemas} problema(s) para resolver.` : '\nVerificações concluídas. Nenhum pagamento foi criado.');
 process.exit(problemas ? 1 : 0);
 
 export {};

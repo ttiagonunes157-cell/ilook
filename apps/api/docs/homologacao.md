@@ -22,10 +22,27 @@ Use um banco PostgreSQL novo e vazio para homologação. Não restaure nem copie
 3. Defina o health check HTTP como `/pronto`. O container ou host injeta `PORT`; a API escuta em `0.0.0.0`.
 4. Crie primeiro o banco de homologação e configure o `DATABASE_URL` usando a URL interna/privada fornecida pelo Render. Na conexão interna do Render, se exigir TLS, use `sslmode=require` e `DATABASE_SSL_SEM_VERIFICAR=1`: o TLS continua cifrando o tráfego, mas o certificado interno autoassinado não é validado. Para uma URL externa com certificado público confiável, deixe `DATABASE_SSL_SEM_VERIFICAR` vazio e use `sslmode=require`; prefira a conexão interna do mesmo workspace/região.
 5. A API pode ser criada primeiro sem as integrações financeiras. Depois de obter o domínio HTTPS e decidir os destinos de retorno, cadastre no painel do serviço as credenciais sandbox reais do Mercado Pago e as URLs aplicáveis. Até então pagamentos e novas assinaturas ficam bloqueados e webhook sem assinatura secreta recebe 503. Use `SAQUES_PIX_HABILITADOS=0`; não configure token ou chave privada de Payouts.
-6. O endereço HTTPS do serviço é criado pelo host. Depois que ele existir, configure no painel do Mercado Pago a URL de webhook `https://<endereço-gerado>/webhooks/mercadopago`. Essa URL é diferente de `URL_RETORNO_CHECKOUT` e `URL_RETORNO_ASSINATURA`, que devem apontar para uma página do app/site ou deep link. Configure também a origem da API no EAS. Não substitua `<endereço-gerado>` nem os destinos de retorno por valores inventados.
+6. Use a origem HTTPS do serviço criado pelo host. Configure o webhook no painel de teste do Mercado Pago e os dois retornos no ambiente do serviço, conforme a tabela abaixo. Configure também a origem da API no EAS.
 7. Confira logs de inicialização, nomes das migrações aplicadas e `GET /pronto`; depois valide os webhooks apenas com contas e pagamentos de teste.
 
 O disco local do container é efêmero. Os dados persistentes pertencem ao PostgreSQL; não dependa de arquivos locais para fotos, chaves ou estado. O projeto usa base64 no banco para algumas imagens e não tem um armazenamento externo de objetos configurado.
+
+## Pagamentos de teste
+
+O serviço de homologação usa o domínio abaixo. Confira os dois retornos com GET depois de implantar a versão que contém as páginas. Só configure as variáveis de retorno quando as duas páginas responderem com HTTP 200.
+
+| Destino | Endereço de homologação | Onde configurar |
+| --- | --- | --- |
+| Webhook | `https://ilook-api-staging.onrender.com/webhooks/mercadopago` | Mercado Pago → App Ilook → Teste → Webhooks |
+| `URL_RETORNO_CHECKOUT` | `https://ilook-api-staging.onrender.com/retorno/checkout` | Render → ilook-api-staging → Environment |
+| `URL_RETORNO_ASSINATURA` | `https://ilook-api-staging.onrender.com/retorno/assinatura` | Render → ilook-api-staging → Environment |
+
+Os retornos apenas levam o usuário de volta ao app. A API ignora parâmetros de aprovação digitados na URL. Mantenha habilitados Order (Mercado Pago), Pagamentos (legacy), Planos e assinaturas e Contestações.
+
+- Em desenvolvimento e homologação, o cliente HTTP verifica a conta no Mercado Pago antes da primeira operação. Exige `site_id=MLB` e a marca `test_user`. Se a conferência falhar, a operação é bloqueada e a próxima faz nova tentativa.
+- Em `apps/api`, execute `npm run mp:conferir -- https://ilook-api-staging.onrender.com` para conferir a conta local, a conectividade e a rejeição de avisos sem assinatura. O diagnóstico não compara os segredos nem comprova um pagamento.
+- Use o simulador de teste para confirmar a entrega ao servidor. Para comprovar um Pix de ponta a ponta, crie o pedido e receba o webhook **no mesmo ambiente**. Verifique a mudança de `AGUARDANDO_PAGAMENTO` para `PAGO`. O script `mp:teste-pix` usa credenciais de demonstração e só pode ser executado contra a API local.
+- Para cartão, confirme a aprovação do pagamento do pedido após o checkout. Para a mensalidade, confira a fatura aprovada e o plano ativo. Abrir o checkout ou autorizar a assinatura ainda deixa a cobrança pendente de verificação.
 
 ## Variáveis do serviço de API
 

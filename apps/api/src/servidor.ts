@@ -24,7 +24,11 @@ const banco = await conectarBanco(config);
 const aplicadas = await migrar(banco);
 const lojasGeorreferenciadas = await preencherMunicipiosDeLojas(banco);
 if (lojasGeorreferenciadas) console.info(`Códigos IBGE associados a ${lojasGeorreferenciadas} lojas já cadastradas.`);
-const mp = config.mpFicticio ? new ClienteMercadoPagoFicticio() : new ClienteMercadoPagoHttp(config.mpAccessToken);
+const mp = config.mpFicticio
+  ? new ClienteMercadoPagoFicticio()
+  : config.ambiente === 'production'
+    ? new ClienteMercadoPagoHttp(config.mpAccessToken)
+    : ClienteMercadoPagoHttp.paraHomologacao(config.mpAccessToken);
 // Nunca cria um cliente capaz de enviar dinheiro em desenvolvimento/teste, mesmo que o .env local
 // contenha por engano credenciais de produção. Testes usam somente provedores falsos injetados.
 const payouts = config.ambiente === 'production' && config.mpPayoutsAccessToken && config.mpPayoutsWebhookUrl

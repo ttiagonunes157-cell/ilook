@@ -152,6 +152,83 @@ test('cliente HTTP sem Access Token falha localmente sem chamar a rede', async (
   assert.equal(chamadas, 0);
 });
 
+test('o corpo de erro do provedor não é serializado nos registros da API', () => {
+  const corpo = { message: 'detalhe privado do pagador' };
+  const erro = new ErroMercadoPago(400, corpo);
+  assert.equal(erro.corpo, corpo);
+  assert.deepEqual(JSON.parse(JSON.stringify(erro)), { status: 400 });
+  assert.doesNotMatch(erro.message, /detalhe privado/);
+});
+
+test('homologação: sem token não consulta o provedor, e credenciais não confirmadas impedem operações financeiras', async () => {
+  const consultas: string[] = [];
+  let perfil: unknown = { site_id: 'MLB', tags: ['normal'] };
+  const buscar = async (url: string) => {
+    consultas.push(url);
+    return { ok: true, status: 200, json: async () => perfil };
+  };
+  const indisponivel = (e: unknown) => e instanceof ErroMercadoPago && e.status === 503;
+  const vazio = ClienteMercadoPagoHttp.paraHomologacao('  ', buscar);
+  await assert.rejects(vazio.obterCobranca('order', 'ORD1'), indisponivel);
+  assert.equal(consultas.length, 0);
+
+  const mp = ClienteMercadoPagoHttp.paraHomologacao('credencial-local-de-teste', buscar);
+  await assert.rejects(mp.criarPix({
+    valorCentavos: 1000, referencia: 'pedido', pagador: { nome: 'Apro Teste', email: 'teste@example.invalid', cpf: '52998224725' },
+    minutosParaPagar: 30, chaveIdempotencia: 'pix',
+  }), indisponivel);
+  await assert.rejects(mp.criarCheckout({
+    valorCentavos: 1000, referencia: 'pedido', titulo: 'Teste', emailPagador: 'teste@example.invalid', expiraEm: new Date(),
+  }), indisponivel);
+  await assert.rejects(mp.criarAssinatura({
+    valorCentavos: 7990, referencia: 'mensalidade', plano: 'Essencial', emailPagador: 'teste@example.invalid', urlRetorno: 'https://example.invalid/',
+  }), indisponivel);
+  await assert.rejects(mp.estornar('ORD1', 'estorno'), indisponivel);
+  perfil = { site_id: 'MLA', tags: ['test_user'] };
+  await assert.rejects(mp.cancelar('123', 'cancelamento'), indisponivel);
+  perfil = { site_id: 'MLB', tags: 'test_user' };
+  await assert.rejects(mp.alterarStatusAssinatura('a', 'authorized'), indisponivel);
+  perfil = null;
+  await assert.rejects(mp.obterFaturaAssinatura('f'), indisponivel);
+  assert.deepEqual(consultas, Array(7).fill('https://api.mercadopago.com/users/me'));
+});
+
+test('homologação: falha de identidade é sanitizada e só o sucesso é reutilizado por credencial', async () => {
+  const consultas: string[] = [];
+  const operacoes: string[] = [];
+  const mp = ClienteMercadoPagoHttp.paraHomologacao('credencial-local-de-teste', async (url, init) => {
+    if (url === 'https://api.mercadopago.com/users/me') {
+      consultas.push(init.method);
+      assert.equal(init.headers.Authorization, 'Bearer credencial-local-de-teste');
+      assert.equal(init.redirect, 'error');
+      assert.ok(init.signal);
+      if (consultas.length === 1) throw new Error('detalhes-privados');
+      if (consultas.length === 2) return { ok: false, status: 401, json: async () => ({ message: 'detalhes-privados' }) };
+      return { ok: true, status: 200, json: async () => ({ id: 123, site_id: 'MLB', tags: ['normal', 'test_user'] }) };
+    }
+    operacoes.push(url);
+    if (url.includes('/chargebacks/')) assert.equal(init.headers['X-Caller-Id'], '123');
+    return { ok: true, status: 200, json: async () => ({ id: 'ok' }) };
+  });
+  assert.deepEqual(consultas, [], 'a criação do cliente não depende de rede');
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(mp.estornar('123', 'estorno'), (erro: unknown) => {
+      assert.ok(erro instanceof ErroMercadoPago && erro.status === 503);
+      assert.doesNotMatch(JSON.stringify(erro), /detalhes-privados|credencial-local-de-teste/);
+      return true;
+    });
+  }
+  assert.deepEqual(operacoes, []);
+  await Promise.all([mp.estornar('123', 'estorno'), mp.obterAssinatura('assinatura')]);
+  await mp.obterContestacao('caso');
+  assert.deepEqual(consultas, ['GET', 'GET', 'GET']);
+  assert.deepEqual(operacoes.sort(), [
+    'https://api.mercadopago.com/preapproval/assinatura',
+    'https://api.mercadopago.com/v1/chargebacks/caso',
+    'https://api.mercadopago.com/v1/payments/123/refunds',
+  ]);
+});
+
 test('status da API Orders traduzidos conforme a tabela do Mercado Pago', () => {
   const casos: [string, string, string][] = [
     ['processed', 'accredited', 'approved'],

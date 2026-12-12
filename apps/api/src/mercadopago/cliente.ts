@@ -123,15 +123,21 @@ export function statusDaOrder(status: string, detalhe: string): StatusPagamentoM
 }
 
 export class ErroMercadoPago extends Error {
+  readonly #corpo: unknown;
+
+  // Um erro do provedor pode conter campos do pagador. Não os serialize nos logs.
+  get corpo() { return this.#corpo; }
+
   constructor(
     public status: number,
-    public corpo: unknown,
+    corpo: unknown,
   ) {
     super(`Mercado Pago respondeu ${status}`);
+    this.#corpo = corpo;
   }
 }
 
-type Buscador = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
+type Buscador = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal; redirect?: 'error' }) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<any>;
@@ -139,18 +145,59 @@ type Buscador = (url: string, init: { method: string; headers: Record<string, st
 
 export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
   readonly ficticio = false;
+  readonly #accessToken: string;
+  private verificacaoConta?: Promise<{ id?: string }>;
+
   constructor(
-    private accessToken: string,
-    private buscar: Buscador = (url, init) => fetch(url, init),
-    private base = 'https://api.mercadopago.com',
-  ) {}
+    accessToken: string,
+    private readonly buscar: Buscador = (url, init) => fetch(url, init),
+    private readonly base = 'https://api.mercadopago.com',
+    private readonly exigirContaTeste = false,
+  ) {
+    this.#accessToken = accessToken;
+  }
+
+  static paraHomologacao(accessToken: string, buscar?: Buscador) {
+    return new ClienteMercadoPagoHttp(accessToken, buscar, undefined, true);
+  }
+
+  // O prefixo do token não diferencia uma conta real de uma conta de teste.
+  private async confirmarContaTeste(): Promise<{ id?: string }> {
+    try {
+      const resposta = await this.buscar('https://api.mercadopago.com/users/me', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.#accessToken}` },
+        signal: AbortSignal.timeout(8_000),
+        redirect: 'error',
+      });
+      if (resposta.ok) {
+        const conta = await resposta.json();
+        if (conta?.site_id === 'MLB' && Array.isArray(conta.tags) && conta.tags.includes('test_user')) {
+          // Contestações exigem o ID no cabeçalho. Descarte o restante do perfil.
+          return { id: conta.id == null ? undefined : String(conta.id) };
+        }
+      }
+    } catch {
+      // Não propague o corpo nem os detalhes da consulta de identidade aos logs.
+    }
+    throw new ErroMercadoPago(503, { message: 'Homologação bloqueada: não foi possível confirmar uma conta de teste brasileira do Mercado Pago.' });
+  }
 
   private async chamar(metodo: string, caminho: string, corpo?: unknown, chaveIdempotencia?: string, extras: Record<string, string> = {}) {
-    if (!this.accessToken.trim()) {
+    if (!this.#accessToken.trim()) {
       throw new ErroMercadoPago(503, { message: 'Integração Mercado Pago não configurada: adicione MERCADOPAGO_ACCESS_TOKEN no ambiente da API.' });
     }
+    if (this.exigirContaTeste) {
+      // Requisições simultâneas compartilham a conferência. Uma falha permite nova tentativa.
+      this.verificacaoConta ??= this.confirmarContaTeste().catch((erro) => {
+        this.verificacaoConta = undefined;
+        throw erro;
+      });
+      const conta = await this.verificacaoConta;
+      if (caminho === '/users/me') return conta;
+    }
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.accessToken}`,
+      Authorization: `Bearer ${this.#accessToken}`,
       'Content-Type': 'application/json',
       ...extras,
     };

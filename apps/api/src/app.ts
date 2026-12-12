@@ -9,6 +9,7 @@ import { criarServicoMapas, type ServicoMapas } from './mapas';
 import { calcularFrete } from './servicos/frete';
 import { errosDoFormulario, REGRAS_ENDERECO, semErros } from '@ilook/shared';
 import { assinaturaValida, gerarXSignature } from './mercadopago/assinatura';
+import { registrarRetornosMercadoPago } from './mercadopago/retornos';
 import { ClienteMercadoPagoFicticio, ErroMercadoPago, tipoDaCobranca, type ClienteMercadoPago } from './mercadopago/cliente';
 import { listarNotificacoes, marcarNotificacaoLida, registrarAparelho, removerAparelho, tokenValido, type EnviadorPush } from './avisos/push';
 import * as contas from './servicos/contas';
@@ -77,7 +78,12 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
   if (!cofrePronto()) throw new Error('Configure o cofre de dados (prepararCofre) antes de subir a API.');
 
   const app = Fastify({
-    logger,
+    // Os retornos de pagamento e OAuth incluem identificadores e códigos na query string.
+    logger: logger ? {
+      serializers: {
+        req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split('?', 1)[0] }),
+      },
+    } : false,
     // Só confia no IP informado pelos proxies da hospedagem; o resto do cabeçalho X-Forwarded-For é ignorado.
     // (função do proxy-addr: confia só nos N primeiros saltos a partir da conexão).
     trustProxy: config.proxiesConfiaveis > 0 ? (_endereco: string, salto: number) => salto < config.proxiesConfiaveis : false,
@@ -153,6 +159,7 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
 
   // Em produção, a saúde não conta detalhes internos (só se está no ar).
   app.get('/saude', async () => (ambienteSeguro ? { ok: true } : { ok: true, mercadoPago: mp.ficticio ? 'FICTICIO' : 'REAL', ambiente: config.ambiente }));
+  registrarRetornosMercadoPago(app);
   // Prontidão para o host: confirma que o banco segue acessível sem revelar detalhes internos.
   app.get('/pronto', async (_req, reply) => {
     try {
@@ -426,8 +433,7 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     } catch (erro) {
       if (!(erro instanceof ErroMercadoPago)) throw erro;
       // A recusa do Mercado Pago (ex.: comprador e vendedor de ambientes diferentes) vira uma mensagem clara.
-      // O corpo de erro do Mercado Pago não traz chaves; mesmo assim, o detalhe só aparece fora de produção.
-      req.log.warn({ status: erro.status, corpo: erro.corpo }, 'Mercado Pago recusou criar a assinatura');
+      req.log.warn({ status: erro.status }, 'Mercado Pago recusou criar a assinatura');
       const corpo = erro.corpo as { message?: string; error?: string } | null;
       return reply.code(502).send({
         erro: 'O Mercado Pago recusou criar a assinatura. Tente de novo em instantes.',
