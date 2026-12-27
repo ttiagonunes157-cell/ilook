@@ -3,9 +3,11 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from
 import { Ionicons } from '@expo/vector-icons';
 import { CATEGORIAS_LOJA, formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { buscar, mensagemDeErro } from '../../src/api';
 import type { Loja, Produto } from '../../src/api/tipos';
 import { CartaoLoja } from '../../src/componentes/CartaoLoja';
+import { AtalhoFoto } from '../../src/componentes/AtalhoFoto';
 import { Foto } from '../../src/componentes/Foto';
 import { Surgir, Tocavel } from '../../src/animacao';
 import { useLocalizacao } from '../../src/estado/localizacao';
@@ -56,6 +58,7 @@ export default function Buscar() {
         <Ionicons name="search-outline" size={20} color={cores.azul} />
         <TextInput value={termo} onChangeText={setTermo} placeholder="Ex.: tênis, camiseta, loja" placeholderTextColor={cores.textoSuave} accessibilityLabel="Buscar lojas e produtos" returnKeyType="search" style={estilos.entrada} />
         {!!termo && <Tocavel accessibilityRole="button" accessibilityLabel="Limpar busca" onPress={() => setTermo('')} estilo={estilos.limpar}><Ionicons name="close-circle" size={20} color={cores.textoSuave} /></Tocavel>}
+        <AtalhoFoto />
       </View>
 
       <Text style={estilos.secao}>Pesquisar por tipo de produto</Text>
@@ -106,23 +109,23 @@ const estilos = StyleSheet.create({
   conteudo: { paddingTop: 22, paddingBottom: 32 },
   titulo: { marginHorizontal: 18, color: cores.texto, fontSize: fonte.titulo + 2, fontWeight: '900' },
   subtitulo: { marginHorizontal: 18, color: cores.textoSuave, fontSize: fonte.normal, marginTop: 4, marginBottom: 16 },
-  busca: { marginHorizontal: 16, minHeight: 50, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: raio.md, borderWidth: 1, borderColor: cores.borda, backgroundColor: cores.branco },
+  busca: { ...vidro.busca, marginHorizontal: 16, minHeight: 50, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   entrada: { flex: 1, color: cores.texto, fontSize: fonte.normal, paddingVertical: 10 },
   localidade: { marginHorizontal: 16, marginBottom: 8, flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: raio.md, borderWidth: 1, borderColor: cores.borda, backgroundColor: cores.branco },
   localRotulo: { fontSize: 10, letterSpacing: 0.7, fontWeight: '800', color: cores.textoSuave },
   localTexto: { color: cores.texto, fontWeight: '700', marginTop: 2 },
-  escolher: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: raio.pilula, backgroundColor: cores.azulClaro },
+  escolher: { ...vidro.claro, paddingHorizontal: 11, paddingVertical: 7, borderRadius: raio.pilula },
   escolherTexto: { color: cores.azulEletrico, fontWeight: '800' },
-  modos: { flexDirection: 'row', gap: 8, marginHorizontal: 16, marginTop: 3 },
-  modo: { borderRadius: raio.pilula, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda },
-  modoAtivo: { backgroundColor: cores.azul, borderColor: cores.azul },
+  modos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginHorizontal: 16, marginTop: 3, marginBottom: 12 },
+  modo: { ...vidro.claro, borderRadius: raio.pilula, paddingHorizontal: 13, paddingVertical: 8 },
+  modoAtivo: vidro.escuro,
   modoTexto: { color: cores.textoSuave, fontWeight: '700' },
   modoTextoAtivo: { color: cores.branco },
   limpar: { padding: 4 },
   secao: { color: cores.texto, fontSize: fonte.media, fontWeight: '800', marginHorizontal: 18, marginTop: 24, marginBottom: 10 },
   grade: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, paddingHorizontal: 16 },
-  cardCategoria: { width: '48%', minHeight: 66, flexGrow: 1, flexBasis: '45%', flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda, borderRadius: raio.md, paddingHorizontal: 11, paddingVertical: 10 },
-  icone: { width: 42, height: 42, borderRadius: raio.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: cores.azulClaro },
+  cardCategoria: { minWidth: 162, minHeight: 66, flexGrow: 1, flexBasis: '45%', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda, borderRadius: raio.md, paddingHorizontal: 9, paddingVertical: 10 },
+  icone: { ...vidro.claro, width: 40, height: 40, borderRadius: raio.md, alignItems: 'center', justifyContent: 'center' },
   nomeCategoria: { flex: 1, color: cores.texto, fontWeight: '700', fontSize: fonte.pequena + 1 },
   dica: { color: cores.textoSuave, marginHorizontal: 18, marginTop: 6, lineHeight: 20 },
   vazio: { alignItems: 'center', marginHorizontal: 16, padding: 18, gap: 8, backgroundColor: cores.branco, borderRadius: raio.lg, borderWidth: 1, borderColor: cores.borda },

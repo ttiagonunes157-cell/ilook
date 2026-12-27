@@ -1,0 +1,24 @@
+# Auditoria financeira • lançamento bloqueado
+
+**Atualização V3.** Duas tentativas Pix em sandbox retornaram HTTP 402. A preferência de cartão e a assinatura pendente cancelada não comprovam captura ou liquidação. O painel passou a oferecer consulta administrativa por pedido. Ver [evidências e bloqueios](HOMOLOGACAO_V3.md).
+
+## Evidência do painel e do provedor
+
+O titular informou que a conta é pessoal. Não há comprovação de conta vinculada ao CNPJ operador, atividade econômica, limites, tarifas, validação empresarial, permissão para intermediar ou contrato de Payouts. Não presumir que uma conta pessoal esteja habilitada ou impedida para todos os produtos. Obter confirmação escrita para o modelo do iLook.
+
+| Cadastro observado | Resultado |
+|---|---|
+| App Ilook | Checkout Transparente, API Orders, integração para a própria conta. Em teste, URL https://ilook-api-staging.onrender.com/webhooks/mercadopago com Order, Pagamentos (legacy), Contestações e Planos e assinaturas. Sete entregas bem-sucedidas de 08 a 14/12, zero erros e tempo médio indicado de 289 ms. Quatro order.processed, duas order.action_required e uma order.refunded. Não correlacionar esses avisos automaticamente com a versão local ou com sete vendas. |
+| Ilook | Também Orders, URL de teste em túnel temporário anterior. Não reutilizar. Antes de desativá-la, levantar clientes dependentes e obter autorização. |
+| Produção em ambas | Formulário de ativação exigido. Nenhum formulário enviado, contrato aceito, segredo copiado ou configuração substituída. |
+
+A conta local de teste brasileira respondeu HTTP 200 à consulta de identidade. Render retornou 200 em /pronto, /retorno/checkout e /retorno/assinatura, mas 404 em /recursos. O gerenciador de staging contém os nomes MERCADOPAGO_ACCESS_TOKEN, MERCADOPAGO_WEBHOOK_SECRET, URL_RETORNO_CHECKOUT, URL_RETORNO_ASSINATURA, TAXA_PAGAMENTO_ONLINE_BPS e SAQUES_PIX_HABILITADOS. Presença não confirma conteúdo, ambiente ou vigência. Não foram lidos valores no painel. Public Key e Access Token são oferecidos em teste. Credenciais reais, Client ID, Client Secret e assinatura de produção não foram verificados nem transferidos. Usar apenas gerenciador seguro dedicado quando existir serviço de produção e houver autorização. Não enviar tokens em mensagens ou guardar no cliente.
+
+## Fluxos e riscos
+
+- Pix Orders aprovado e devolvido integralmente em sandbox. Cancelamento de outro pedido permaneceu inconclusivo. Cartão testado até preferência do Checkout Pro, sem captura. A autorização de mensalidade foi criada, consultada e cancelada sem completar cobrança. Prova de assinatura e repetição por injeção local. Falta verificar entrega HTTPS assinada pelo provedor na mesma revisão, evento repetido e conciliação por referência, valor, moeda, recebedor e status final.
+- Código centraliza arrecadação, registra comissão e repasse pós-entrega. Não há OAuth Mercado Pago dos vendedores nem split integrado. Não configurar callback do Melhor Envio para isso. [Split 1:1](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace) requer autorização do lojista. O [split 1:N](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/resources/split-payments-1-n) depende de [elegibilidade comercial](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/prerequisites). Data de custódia não garante liberação por evento de entrega. Manter uma loja por pedido até fechar o modelo.
+- [Payouts](https://www.mercadopago.com.br/developers/pt/docs/payouts/resources/credentials) exige autorização própria. Manter as três variáveis de Payouts ausentes. SAQUES_PIX_HABILITADOS=0 por si só não impede repasses automáticos das lojas em produção. Nunca liquidar o mesmo pedido por split e fila. Sem transferência real. Tarifa comercial não decidida.
+- Antes de qualquer piloto, aprovar preço, frete, desconto, tarifa, comissão, líquido, responsáveis e prazo com comprador independente, loja habilitada e produto real. Reconciliar centavos e revisar devolução, contestação e saldo insuficiente. Nenhuma autorização financeira solicitada agora.
+
+**Minuta comercial, não enviada.** Nossa aplicação App Ilook está em uma conta pessoal. Para operar um marketplace de moda em Divinópolis com uma loja por pedido, qual é o procedimento de credenciamento da pessoa jurídica e preservação da integração atual? Solicitamos condições, tarifas, prazos e limites para Pix, cartão, mensalidades, OAuth de vendedores, split 1:1 ou 1:N, liberação após entrega, estornos, chargebacks, conciliação e Pix a entregadores. É permitida a arrecadação centralizada com liquidação posterior? Quais validações, contratos, contas de homologação e credenciais de Payouts são exigidos? Esta consulta não autoriza ativação nem contratação.

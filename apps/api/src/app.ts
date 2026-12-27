@@ -10,9 +10,16 @@ import { calcularFrete } from './servicos/frete';
 import { errosDoFormulario, REGRAS_ENDERECO, semErros } from '@ilook/shared';
 import { assinaturaValida, gerarXSignature } from './mercadopago/assinatura';
 import { registrarRetornosMercadoPago } from './mercadopago/retornos';
+import { registrarPaginasConta } from './rotas/conta-web';
+import { registrarReservas } from './servicos/reservas';
+import { registrarFeed, atribuirFeed } from './servicos/feed';
+import { registrarBuscaVisual } from './servicos/busca-visual';
+import { registrarRewards } from './rotas/rewards';
 import { ClienteMercadoPagoFicticio, ErroMercadoPago, tipoDaCobranca, type ClienteMercadoPago } from './mercadopago/cliente';
 import { listarNotificacoes, marcarNotificacaoLida, registrarAparelho, removerAparelho, tokenValido, type EnviadorPush } from './avisos/push';
 import * as contas from './servicos/contas';
+import * as google from './servicos/google';
+import { conciliar } from './servicos/conciliacao';
 import * as entregadores from './servicos/entregadores';
 import * as imagens from './servicos/imagens';
 import * as lojas from './servicos/lojas';
@@ -25,6 +32,7 @@ import * as geografia from './servicos/geografia';
 import * as melhorEnvio from './logistica/melhor-envio';
 import * as saques from './servicos/saques';
 import * as operacoesCidade from './servicos/operacao-cidades';
+import * as operacaoPiloto from './servicos/operacao-piloto';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -40,6 +48,7 @@ export type Dependencias = {
   push: EnviadorPush;
   config: Config;
   mapas?: ServicoMapas;
+  googleTeste?: google.Verificador;
   logger?: boolean;
 };
 
@@ -72,7 +81,7 @@ function achatarQuery(query: unknown) {
   }
 }
 
-export async function construirApp({ banco, mp, payouts, push, config, mapas, logger = false }: Dependencias): Promise<FastifyInstance> {
+export async function construirApp({ banco, mp, payouts, push, config, mapas, googleTeste, logger = false }: Dependencias): Promise<FastifyInstance> {
   const ambienteSeguro = config.ambiente === 'production' || config.ambiente === 'staging';
   if (ambienteSeguro && mp.ficticio) throw new Error('Mercado Pago fictício não pode ser usado em homologação/produção.');
   if (!cofrePronto()) throw new Error('Configure o cofre de dados (prepararCofre) antes de subir a API.');
@@ -95,11 +104,11 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
   // Mantém o texto original para validar o HMAC do Melhor Envio antes de confiar no JSON parseado.
   app.decorateRequest('rawBody', null);
   app.removeContentTypeParser('application/json');
+  const lerJsonSeguro = app.getDefaultJsonParser('error', 'error');
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, corpo, concluir) => {
     const bruto=typeof corpo==='string'?corpo:corpo.toString('utf8');
-    req.rawBody = bruto;
-    try { concluir(null, JSON.parse(bruto)); }
-    catch { const erro = new Error('JSON inválido') as Error & { statusCode?: number }; erro.statusCode=400; concluir(erro); }
+    if (req.routeOptions.url === '/webhooks/melhor-envio') req.rawBody = bruto;
+    lerJsonSeguro(req, bruto, concluir);
   });
   const ctx: pedidos.Contexto = { banco, mp, payouts, push, config, log: app.log, mapas: mapas ?? criarServicoMapas(config.googleMapsChave) };
 
@@ -109,10 +118,20 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
   });
 
   app.decorateRequest('usuario', null);
+  // Recusa uploads sem sessão antes de carregar o JSON de mídia na memória.
+  app.addHook('onRequest', async (req) => {
+    if (req.method !== 'POST' || !['/minha-loja/feed','/busca/foto'].includes(req.routeOptions.url ?? '')) return;
+    req.usuario = await contas.usuarioDoToken(banco, tokenDe(req));
+    if (!req.usuario) throw naoAutenticado();
+    if (req.routeOptions.url === '/minha-loja/feed') {
+      const [loja] = await banco.query("select id from lojas where dono_id=$1 and situacao='APROVADA'", [req.usuario.id]);
+      if (!loja) throw proibido('É preciso ser titular de uma loja aprovada.');
+    }
+  });
   app.addHook('preValidation', async (req) => achatarQuery(req.query));
   app.addHook('preHandler', async (req) => {
     if (req.url === '/saude' || req.url === '/pronto') return;
-    req.usuario = await contas.usuarioDoToken(banco, tokenDe(req));
+    if (!req.usuario) req.usuario = await contas.usuarioDoToken(banco, tokenDe(req));
   });
   app.addHook('onSend', async (_req, reply, corpo) => {
     for (const [k, v] of Object.entries(CABECALHOS_SEGURANCA)) if (!reply.hasHeader(k)) reply.header(k, v);
@@ -127,7 +146,8 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     if (erro?.validation || (erro?.statusCode >= 400 && erro?.statusCode < 500)) {
       return reply.code(erro.validation ? 400 : erro.statusCode).send({ erro: 'Requisição inválida.' });
     }
-    req.log.error(erro);
+    // Erros de driver e de provedores podem carregar headers, documentos e valores SQL.
+    req.log.error({ metodo:req.method,rota:req.routeOptions.url },'Erro interno ao processar requisição');
     return reply.code(500).send({ erro: 'Erro interno. Tente de novo.' });
   });
 
@@ -157,9 +177,21 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     if (!limite.tentar(chave)) throw new ErroHttp(429, mensagem);
   };
 
+  app.get('/recursos', async () => config.recursos);
+  registrarReservas(app, ctx, logado);
+  if (config.recursos.feed) registrarFeed(app, banco, logado, admin);
+  if (config.recursos.foto) registrarBuscaVisual(app, { banco, logado });
+  if (config.recursos.rewards) registrarRewards(app, banco, logado, admin);
   // Em produção, a saúde não conta detalhes internos (só se está no ar).
   app.get('/saude', async () => (ambienteSeguro ? { ok: true } : { ok: true, mercadoPago: mp.ficticio ? 'FICTICIO' : 'REAL', ambiente: config.ambiente }));
   registrarRetornosMercadoPago(app);
+  registrarPaginasConta(app);
+  app.post('/excluir-conta', { bodyLimit: 4096 }, async (req, reply) => {
+    if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw proibido();
+    limitar(loginPorIp, req.ip);
+    await contas.excluirContaPelaWeb(banco, req.body, falhasPorConta, id => assinaturas.cancelarAssinatura(ctx,id));
+    return reply.code(204).send();
+  });
   // Prontidão para o host: confirma que o banco segue acessível sem revelar detalhes internos.
   app.get('/pronto', async (_req, reply) => {
     try {
@@ -183,9 +215,37 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     limitar(cadastrosPorIp, req.ip, 'Muitos cadastros a partir desta conexão. Tente de novo mais tarde.');
     return reply.code(201).send(await entregadores.cadastrarEntregador(banco, req.body, req.usuario ?? undefined));
   });
+  const desafiosPorIp=new Limitador(20,15*MINUTO);
+  const googlePorIp=new Limitador(10,15*MINUTO);
+  app.get('/google/opcoes',async()=>google.opcoesGoogle(config));
+  app.post('/google/desafio',{bodyLimit:1024},async req=>{
+    limitar(desafiosPorIp,req.ip);
+    return google.desafio(banco,config,(req.body as any)?.finalidade,tokenDe(req),req.usuario);
+  });
+  app.post('/google/confirmar',{bodyLimit:12000},async req=>{
+    limitar(googlePorIp,req.ip);
+    const vincular=(req.body as any)?.finalidade==='vincular';
+    if(vincular) limitar(falhasPorConta,logado(req).email);
+    const r=await google.autenticarGoogle(banco,config,req.body,tokenDe(req),req.usuario,googleTeste);
+    if(vincular) falhasPorConta.zerar(logado(req).email);
+    return r;
+  });
   app.post('/sessoes', async (req) => {
     limitar(loginPorIp, req.ip);
     return contas.entrar(banco, req.body, falhasPorConta);
+  });
+  app.post('/sessoes/encerrar-todas', async (req, reply) => {
+    const u = logado(req);
+    limitar(loginPorIp, req.ip);
+    limitar(falhasPorConta, u.email);
+    await contas.encerrarSessoes(banco, u, tokenDe(req), req.body, async tx => {
+      const [entregador] = await tx.query('select id from entregadores where usuario_id=$1 for update',[u.id]);
+      if (!entregador) return;
+      const estado = await entregadores.definirDisponivel(tx,u.id,false);
+      if (estado.corridaAtualId) throw new ErroHttp(409,'Finalize a entrega em andamento antes de sair de todos os dispositivos.');
+    });
+    falhasPorConta.zerar(u.email);
+    return reply.code(204).send();
   });
   app.delete('/sessoes', async (req, reply) => {
     await contas.sair(banco, tokenDe(req));
@@ -226,7 +286,7 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
   });
   app.get<{ Params: { id: string } }>('/lojas/:id/avaliacoes', async (req) => extras.listarAvaliacoes(banco, req.params.id));
   app.post<{ Params: { id: string }; Body: { codigo?: unknown; subtotalCentavos?: unknown } }>('/lojas/:id/cupons/validar', async (req) =>
-    extras.validarCupom(banco, req.params.id, logado(req).id, req.body?.codigo, req.body?.subtotalCentavos),
+    extras.validarCupom(banco, req.params.id, logado(req).id, req.body?.codigo, req.body?.subtotalCentavos, config.recursos.rewards),
   );
   app.get<{ Params: { id: string } }>('/produtos/:id', async (req) => lojas.obterProdutoPublico(banco, req.params.id));
   app.get<{ Querystring: { q?: string; municipioIbge?: string; modoBusca?: string } }>('/busca', async (req) =>
@@ -327,7 +387,12 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     if (!tokenValido(token) || (plataforma !== 'android' && plataforma !== 'ios')) {
       return reply.code(400).send({ erro: 'Aparelho inválido.' });
     }
-    await registrarAparelho(banco, u.id, token, plataforma);
+    // Não reenfileirar push de uma sessão revogada durante a requisição.
+    await banco.transacao(async tx => {
+      await tx.query('select id from usuarios where id=$1 for update',[u.id]);
+      if (!(await contas.usuarioDoToken(tx,tokenDe(req)))) throw naoAutenticado();
+      await registrarAparelho(tx, u.id, token, plataforma);
+    });
     return reply.code(204).send();
   });
   app.delete<{ Body: { token?: unknown } }>('/aparelhos', async (req, reply) => {
@@ -346,7 +411,11 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     const u = logado(req);
     // Cada pedido cria uma cobrança no Mercado Pago: limite para ninguém encher o Mercado Pago de cobranças.
     limitar(pedidosPorConta, u.id, 'Muitos pedidos em pouco tempo. Espere alguns minutos.');
-    return reply.code(201).send(await pedidos.criarPedido(ctx, u, req.body));
+    const pedido = await pedidos.criarPedido(ctx, u, req.body);
+    if (config.recursos.feed) {
+      await atribuirFeed(banco, pedido, u.id, req.body).catch(() => req.log.warn('Atribuição do Feed indisponível'));
+    }
+    return reply.code(201).send(pedido);
   });
   app.get('/pedidos', async (req) => pedidos.pedidosDoCliente(banco, logado(req).id));
   app.get<{ Params: { id: string } }>('/pedidos/:id/repetir', async (req) => pedidos.itensParaRepetir(banco, logado(req).id, req.params.id));
@@ -409,7 +478,10 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     entregadores.finalizarCorrida(ctx, logado(req).id, req.params.pedidoId, req.body?.codigo),
   );
   app.get('/entregador/ganhos', async (req) => entregadores.meusGanhos(banco, logado(req).id));
-  app.get('/entregador/carteira', async (req) => saques.carteira(banco, logado(req).id));
+  app.get('/entregador/carteira', async (req) => ({
+    ...await saques.carteira(banco, logado(req).id),
+    saquesHabilitados: config.saquesPixHabilitados && !!payouts,
+  }));
   app.post<{ Body: { valorCentavos?: unknown } }>('/entregador/saques', async (req, reply) =>
     reply.code(201).send(await saques.solicitar(ctx, logado(req).id, req.body?.valorCentavos)),
   );
@@ -586,6 +658,12 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     admin(req);
     return lojas.decidirLoja(banco, req.params.id, req.body?.aprovar === true, req.body?.motivo);
   });
+  const consultasFinanceiras=new Limitador(20,MINUTO);
+  app.get<{Params:{numero:string}}>('/admin/conciliacao/:numero',async req=>{
+    const u=admin(req);
+    limitar(consultasFinanceiras,u.id);
+    return conciliar(banco,mp,req.params.numero);
+  });
   app.get<{ Querystring: { status?: string } }>('/admin/repasses', async (req) => {
     admin(req);
     return pedidos.listarRepasses(banco, req.query.status);
@@ -645,6 +723,63 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, lo
     admin(req);
     await pedidos.executarEstorno(ctx, req.params.pedidoId);
     return reply.code(204).send();
+  });
+
+  // Sistemas operacionais do piloto V5 (seções 19.1 e 19.2)
+  app.get<{ Querystring: { status?: string; urgencia?: string; tipo?: string; lojaId?: string } }>('/admin/emergencias', async (req) => {
+    admin(req);
+    return operacaoPiloto.listarCentralEmergencia(banco, req.query);
+  });
+  app.post<{ Params: { id: string }; Body: { versao?: number } }>('/admin/emergencias/:id/assumir', async (req) => {
+    const u = admin(req);
+    return operacaoPiloto.assumirAlerta(banco, u.id, req.params.id, req.body?.versao);
+  });
+  app.post<{ Params: { id: string }; Body: { motivo?: unknown; versao?: number } }>('/admin/emergencias/:id/resolver', async (req) => {
+    const u = admin(req);
+    return operacaoPiloto.resolverAlerta(banco, u.id, req.params.id, req.body?.motivo, req.body?.versao);
+  });
+  app.get('/admin/sla-lojas', async (req) => {
+    admin(req);
+    return operacaoPiloto.obterConfigSlaLoja(banco);
+  });
+  app.put('/admin/sla-lojas', async (req) => {
+    const u = admin(req);
+    return operacaoPiloto.atualizarConfigSlaLoja(banco, u.id, req.body);
+  });
+  app.get<{ Querystring: { de?: string; ate?: string; cidadeIbge?: string; lojaId?: string; modalidade?: string } }>('/admin/fundador', async (req) => {
+    admin(req);
+    return operacaoPiloto.painelFundador(banco, req.query);
+  });
+  app.post('/admin/despesas', async (req, reply) => {
+    const u = admin(req);
+    return reply.code(201).send(await operacaoPiloto.registrarDespesaOperacional(banco, u.id, req.body));
+  });
+  app.post<{ Params: { id: string }; Body: { variacao?: unknown; quantidade?: unknown; pausarVariante?: unknown } }>('/minha-loja/produtos/:id/baixa-balcao', async (req) => {
+    const u = logado(req);
+    const l = await extras.lojaComPermissao(banco, u.id, ['PRODUTOS', 'PEDIDOS_E_PRODUTOS']);
+    return operacaoPiloto.registrarVendaBalcao(banco, l.id, u.id, req.params.id, req.body ?? {});
+  });
+  // Sistema 07 (qualidade interna + retorno privado à loja)
+  app.get<{ Querystring: { de?: string; ate?: string; lojaId?: string } }>('/admin/qualidade-lojas', async (req) => {
+    admin(req);
+    return operacaoPiloto.qualidadeLojas(banco, req.query);
+  });
+  app.get<{ Querystring: { de?: string; ate?: string } }>('/minha-loja/qualidade', async (req) => {
+    const l = await lojas.lojaDoUsuario(banco, logado(req).id);
+    const [res] = await operacaoPiloto.qualidadeLojas(banco, { ...req.query, lojaId: l.id });
+    return res ?? null;
+  });
+  // Sistema 08 (compatibilidade e atualização obrigatória por pacote Android)
+  app.get<{ Querystring: { pacote?: string; versionCode?: string } }>('/app/versao', async (req) =>
+    operacaoPiloto.verificarVersaoApp(banco, req.query.pacote, req.query.versionCode),
+  );
+  app.get('/admin/versoes-app', async (req) => {
+    admin(req);
+    return operacaoPiloto.listarVersoesApp(banco);
+  });
+  app.put<{ Params: { pacote: string } }>('/admin/versoes-app/:pacote', async (req) => {
+    const u = admin(req);
+    return operacaoPiloto.atualizarVersaoApp(banco, u.id, req.params.pacote, req.body);
   });
 
   // ---------------------------------------------------------------- Webhook do Mercado Pago

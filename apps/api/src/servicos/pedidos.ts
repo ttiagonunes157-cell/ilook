@@ -33,11 +33,12 @@ import { iguaisSemVazarTempo, novoCodigoEntrega } from '../seguranca';
 import { pedidoClienteDTO, pedidoLojaDTO, produtoDTO } from './formatos';
 import { ehUuid, lojaDoUsuario } from './lojas';
 import { processarEventoFatura, processarEventoPreapproval } from './assinaturas';
-import { processarFilaRepasses } from './repasses';
+import { processarFilaRepasses, REPASSE_LIBERADO } from './repasses';
 import { horarioAberto } from './horarios';
 import { validarDestinoLocal } from './geografia';
 import * as melhorEnvio from '../logistica/melhor-envio';
 import { verificarCapacidadePedidos } from './operacao-cidades';
+import { auditar as auditarRewards, creditarEntrega, reverterRewards, validarBeneficio } from './rewards';
 
 export type Contexto = {
   banco: Banco;
@@ -180,6 +181,10 @@ export async function aplicar(ctx: Contexto, tx: Banco, p: Linha, para: StatusPe
     [p.id, para],
   );
   await registrar(tx, p.id, p.status, para, ator);
+  if (!p.teste && para === 'ENTREGUE' && ctx.config.recursos.rewards) await creditarEntrega(tx, p.id);
+  if (!p.teste && ['CANCELADO','RECUSADO','PAGAMENTO_RECUSADO'].includes(para)) {
+    await reverterRewards(tx, p.id, 'Pedido cancelado ou recusado');
+  }
   if (para === 'ENTREGUE' && p.entregador_id) {
     // A entrega encerra o compartilhamento e coloca o entregador offline até ele voltar a ativar.
     await tx.query('update entregadores set disponivel=false,lat=null,lng=null,posicao_em=null where id=$1', [p.entregador_id]);
@@ -187,8 +192,8 @@ export async function aplicar(ctx: Contexto, tx: Banco, p: Linha, para: StatusPe
       from entregadores e where e.id=$1 and c.usuario_id=e.usuario_id and c.revogado_em is null and c.encerrado_em is null`,[p.entregador_id]);
   }
 
-  // Reservas de estoque são devolvidas se o pedido terminar sem ser entregue.
-  if (['CANCELADO','RECUSADO','PAGAMENTO_RECUSADO'].includes(para) && !p.estoque_devolvido) {
+  // O pedido de ativação da loja não retém nenhuma unidade, mesmo com estoque controlado.
+  if (!p.teste && ['CANCELADO','RECUSADO','PAGAMENTO_RECUSADO'].includes(para) && !p.estoque_devolvido) {
     const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
     for (const item of itens) {
       const [produto] = await tx.query('select id,estoque_controlado,estoque,estoque_variacoes,pausado_por_estoque from produtos where id=$1 for update', [item.produtoId]);
@@ -296,15 +301,23 @@ export async function executarEstorno(ctx: Contexto, pedidoId: string) {
   if (!e || e.status === 'FEITO') return;
   try {
     const r = await ctx.mp.estornar(e.mp_pagamento_id, `estorno-${pedidoId}`);
+    const confirmado = r.status === 'refunded' || (r.status === 'approved' && !/^ORD/i.test(e.mp_pagamento_id));
+    if (!confirmado) {
+      const falhou = ['rejected','failed','cancelled','canceled'].includes(r.status);
+      await ctx.banco.query(`update estornos set status=$2, mp_estorno_id=$3, erro=$4, atualizado_em=now()
+        where pedido_id=$1 and status<>'FEITO'`, [pedidoId,falhou?'FALHOU':'PENDENTE',r.id || null,
+        falhou?'Estorno recusado pelo provedor.':'Aguardando confirmação do estorno pelo provedor.']);
+      return;
+    }
     await ctx.banco.query(`update estornos set status = 'FEITO', mp_estorno_id = $2, erro = null, atualizado_em = now() where pedido_id = $1`, [
       pedidoId,
       r.id,
     ]);
   } catch (erro) {
-    ctx.log.error({ erro, pedidoId }, 'estorno falhou');
-    await ctx.banco.query(`update estornos set status = 'FALHOU', erro = $2, atualizado_em = now() where pedido_id = $1`, [
+    ctx.log.error({ pedidoId, status: erro instanceof ErroMercadoPago ? erro.status : undefined }, 'estorno falhou');
+    await ctx.banco.query(`update estornos set status = 'FALHOU', erro = $2, atualizado_em = now() where pedido_id = $1 and status <> 'FEITO'`, [
       pedidoId,
-      String((erro as Error)?.message ?? erro),
+      'Não foi possível confirmar o estorno. Confira a operação antes de repetir.',
     ]);
   }
 }
@@ -629,12 +642,19 @@ export async function criarPedido(ctx: Contexto, cliente: Linha, corpo: any) {
 
   const codigoEntrega = novoCodigoEntrega();
   const { pedido, total } = await banco.transacao(async (tx) => {
-    // Trava os produtos enquanto reserva o estoque e confirma que os preços não mudaram.
-    const atuais = new Map((await tx.query('select * from produtos where loja_id=$1 and id=any($2::uuid[]) for update', [loja.id, ids])).map((p) => [p.id, p]));
+    // Carrinhos com os mesmos produtos em ordens diferentes adquirem travas
+    // na mesma ordem. O catálogo pode mudar durante o cálculo do frete.
+    const atuais = new Map((await tx.query('select * from produtos where loja_id=$1 and id=any($2::uuid[]) order by id for update', [loja.id, ids])).map((p) => [p.id, p]));
     for (const item of itens) {
       const atual = atuais.get(item.produtoId);
       if (!atual || !atual.disponivel) throw conflito(`${item.nome} não está disponível agora.`);
       if (atual.preco_centavos !== item.precoCentavos) throw conflito('O preço mudou. Atualize o carrinho antes de pagar.');
+      const anterior = produtos.get(item.produtoId)!;
+      const porOpcao = (p: Linha) => item.variacao != null && Object.hasOwn(p.estoque_variacoes ?? {}, item.variacao);
+      if (atual.estoque_controlado !== anterior.estoque_controlado || porOpcao(atual) !== porOpcao(anterior) ||
+          (item.variacao == null ? atual.variacoes.length > 0 : !atual.variacoes.includes(item.variacao))) {
+        throw conflito('As opções ou o controle de estoque mudaram. Atualize o carrinho antes de pagar.');
+      }
     }
     let cupom: Linha | undefined;
     let desconto = 0;
@@ -644,6 +664,7 @@ export async function criarPedido(ctx: Contexto, cliente: Linha, corpo: any) {
         and (inicia_em is null or inicia_em<=now()) and (termina_em is null or termina_em>now())
         order by (loja_id is null),criado_em desc limit 1 for update`, [codigoCupom, loja.id]);
       if (!cupom) throw pedidoInvalido('Cupom inválido ou fora do prazo.');
+      await validarBeneficio(tx, cupom, cliente.id, config.recursos.rewards);
       if (subtotal < Number(cupom.minimo_centavos)) throw pedidoInvalido(`Este cupom exige compras a partir de R$ ${(Number(cupom.minimo_centavos)/100).toFixed(2).replace('.',',')}.`);
       const [usos] = await tx.query('select count(*)::int as n from usos_cupom where cupom_id=$1', [cupom.id]);
       const [usoCliente] = await tx.query('select count(*)::int as n from usos_cupom where cupom_id=$1 and cliente_id=$2', [cupom.id, cliente.id]);
@@ -694,7 +715,7 @@ export async function criarPedido(ctx: Contexto, cliente: Linha, corpo: any) {
         if (!alterado) throw conflito(`Estoque insuficiente de ${item.nome}.`);
       }
     }
-    if (cupom) await tx.query('insert into usos_cupom (cupom_id,pedido_id,cliente_id,desconto_centavos) values ($1,$2,$3,$4)', [cupom.id, p.id, cliente.id, desconto]);
+    if (cupom) await tx.query('insert into usos_cupom (cupom_id,pedido_id,cliente_id,desconto_centavos,rewards_nivel) values ($1,$2,$3,$4,$5)', [cupom.id, p.id, cliente.id, desconto, cupom.rewards_nivel]);
     return { pedido: p, total, desconto };
   });
 
@@ -729,8 +750,22 @@ export async function criarPedido(ctx: Contexto, cliente: Linha, corpo: any) {
       ]);
     }
   } catch (erro) {
-    ctx.log.error({ erro, pedidoId: pedido.id }, 'falha ao gerar pagamento');
-    await mudar(ctx, { pedidoId: pedido.id }, 'CANCELADO', 'SISTEMA');
+    const statusMP = erro instanceof ErroMercadoPago ? erro.status : undefined;
+    const recusado = corpo.pagamento === 'PIX' && statusMP === 402;
+    // O corpo de erro do provedor pode conter dados do pagador.
+    ctx.log.warn({ statusMP, pedidoId: pedido.id }, recusado ? 'Pix recusado' : 'falha ao gerar pagamento');
+    const situacao = await banco.transacao(async tx => {
+      const [atual] = await tx.query('select * from pedidos where id = $1 for update', [pedido.id]);
+      // Um webhook pode ter chegado antes da resposta HTTP da criação.
+      if (atual.status !== 'AGUARDANDO_PAGAMENTO') return atual.status;
+      const destino = recusado ? 'PAGAMENTO_RECUSADO' : 'CANCELADO';
+      await aplicar(ctx, tx, atual, destino, 'SISTEMA');
+      return destino;
+    });
+    if (situacao === 'PAGAMENTO_RECUSADO') {
+      throw new ErroHttp(402, 'O Mercado Pago recusou o Pix. Confira seus dados ou escolha outra forma de pagamento.');
+    }
+    if (situacao !== 'CANCELADO') return pedidoDoCliente(banco, cliente.id, pedido.id);
     throw new ErroHttp(502, 'Não foi possível gerar o pagamento agora. Tente de novo em instantes.');
   }
   return pedidoDoCliente(banco, cliente.id, pedido.id);
@@ -803,7 +838,7 @@ export async function processarNotificacao(ctx: Contexto, n: { chave: string; ti
     subscription_authorized_payment: () => processarEventoFatura(ctx, n.recursoId),
     topic_chargebacks_wh: () => processarContestacao(ctx, n.recursoId),
   };
-  const handlerEspecial = handlersEspeciais[n.tipo];
+  const handlerEspecial = Object.hasOwn(handlersEspeciais,n.tipo) ? handlersEspeciais[n.tipo] : undefined;
   if (handlerEspecial) {
     const [inserida] = await ctx.banco.query(
       `insert into notificacoes_mp (chave, tipo, recurso_id) values ($1, $2, $3) on conflict (chave) do nothing returning chave`,
@@ -858,12 +893,12 @@ export async function processarNotificacao(ctx: Contexto, n: { chave: string; ti
   let estornar: string | undefined;
   let pedidoPago: string | undefined;
 
+  if(pagamento.tipo!==tipo || pagamento.id.toLowerCase()!==n.recursoId.toLowerCase()){
+    await ctx.banco.query("update notificacoes_mp set processada_em=now(),resultado='Recurso divergente' where chave=$1",[n.chave]);
+    return 'ignorada';
+  }
   if (pagamento.status === 'charged_back' && pagamento.referencia && ehUuid(pagamento.referencia)) {
-    const [p] = await ctx.banco.query('select id, teste from pedidos where id = $1', [pagamento.referencia]);
-    if (p && !p.teste) {
-      await bloquearRepassePorPagamento(ctx, p.id, pagamento.id, pagamento.valorCentavos);
-      resultado = 'chargeback registrado; repasse bloqueado para análise, sem novo estorno';
-    }
+    resultado = await bloquearRepassePorPagamento(ctx, pagamento.referencia, pagamento.id, pagamento.valorCentavos);
     await ctx.banco.query('update notificacoes_mp set processada_em = now(), resultado = $2 where chave = $1', [n.chave, resultado]);
     ctx.log.info({ notificacao: n.chave, tipo, cobranca: pagamento.id, status: pagamento.statusOriginal, resultado }, 'notificação do Mercado Pago');
     return 'processada';
@@ -873,7 +908,21 @@ export async function processarNotificacao(ctx: Contexto, n: { chave: string; ti
     const saida = await ctx.banco.transacao(async (tx) => {
       const [p] = await tx.query('select * from pedidos where id = $1 for update', [pagamento.referencia]);
       if (!p || p.teste) return { resultado: 'sem pedido' };
+      if ((p.pagamento_forma==='PIX'?'order':'payment')!==tipo) return {resultado:'modalidade divergente'};
       if (p.mp_pagamento_id && p.mp_pagamento_id !== pagamento.id) return { resultado: `pagamento ${pagamento.id} diferente do pedido; conferir` };
+
+      if (pagamento.statusOriginal.endsWith('/partially_refunded') && (p.mp_pagamento_id === pagamento.id ||
+          (pagamento.status === 'approved' && pagamento.valorCentavos === p.total_centavos && pagamento.moeda === 'BRL'))) {
+        // Falta o valor líquido confirmado. Suspende os pontos sem mudar o estado financeiro do pedido.
+        const [novo] = await tx.query('insert into rewards_estornos (pedido_id,parcial) values ($1,true) on conflict do nothing returning pedido_id', [p.id]);
+        if (novo) await auditarRewards(tx, p.cliente_id, 'ESTORNO_PARCIAL', { pedidoId: p.id });
+      }
+      if (pagamento.status === 'refunded' && p.mp_pagamento_id === pagamento.id) {
+        await tx.query("update estornos set status='FEITO',erro=null,atualizado_em=now() where pedido_id=$1 and status<>'FEITO'", [p.id]);
+        await tx.query('insert into rewards_estornos (pedido_id) values ($1) on conflict (pedido_id) do update set parcial=false', [p.id]);
+        await reverterRewards(tx, p.id, 'Estorno confirmado pelo Mercado Pago');
+        return { resultado: 'estorno confirmado; recompensas revertidas' };
+      }
 
       if (pagamento.status === 'approved') {
         if (pagamento.valorCentavos !== p.total_centavos || pagamento.moeda !== 'BRL') {
@@ -884,10 +933,10 @@ export async function processarNotificacao(ctx: Contexto, n: { chave: string; ti
           await aplicar(ctx, tx, p, 'PAGO', 'SISTEMA');
           return { resultado: 'pedido pago', pedidoPago: p.id as string };
         }
-        if (p.status === 'CANCELADO' && !p.pago_em) {
-          // Pagou depois de o pedido ser cancelado (ex.: Pix pago após expirar): devolve o dinheiro.
+        if ((p.status === 'CANCELADO' || p.status === 'PAGAMENTO_RECUSADO') && !p.pago_em) {
+          // A unidade já foi liberada. Uma aprovação tardia exige o mesmo estorno idempotente.
           await tx.query(`insert into estornos (pedido_id, valor_centavos) values ($1, $2) on conflict (pedido_id) do nothing`, [p.id, p.total_centavos]);
-          return { resultado: 'pago após cancelamento; estorno pedido', estornar: p.id };
+          return { resultado: p.status === 'CANCELADO' ? 'pago após cancelamento; estorno pedido' : 'pago após recusa; estorno pedido', estornar: p.id };
         }
         return { resultado: 'já estava pago' };
       }
@@ -914,17 +963,26 @@ export async function processarNotificacao(ctx: Contexto, n: { chave: string; ti
 }
 
 async function bloquearRepassePorPagamento(ctx: Contexto, pedidoId: string, pagamentoId: string, valorCentavos: number) {
-  await ctx.banco.transacao(async (tx) => {
-    await tx.query(
+  return ctx.banco.transacao(async (tx) => {
+    // A referência externa não basta. A cobrança deve ser a que financiou o pedido.
+    const [pedido] = await tx.query(`select id from pedidos where id=$1 and not teste
+      and mp_pagamento_id=$2 for update`, [pedidoId, pagamentoId]);
+    if (!pedido) return 'chargeback sem cobrança correspondente ao pedido';
+    // O aviso genérico pode chegar depois da decisão detalhada ou ser reenviado.
+    const [novo] = await tx.query(
       `insert into contestacoes_mp (mp_caso_id, mp_pagamento_id, pedido_id, valor_centavos, status)
-       values ($1, $2, $3, $4, 'ABERTA') on conflict (mp_caso_id) do nothing`,
+       select $1,$2,$3,$4,'ABERTA' where not exists (
+         select 1 from contestacoes_mp where mp_pagamento_id=$2 and pedido_id=$3
+       ) on conflict (mp_caso_id) do nothing returning id`,
       [`payment:${pagamentoId}`, pagamentoId, pedidoId, valorCentavos],
     );
+    if (!novo) return 'chargeback já registrado para a cobrança';
     await tx.query(
       `update repasses set status = 'BLOQUEADO', erro = 'Chargeback informado pelo Mercado Pago; aguarda análise.', atualizado_em = now()
        where pedido_id = $1 and status in ('A_PAGAR', 'ENVIADO')`,
       [pedidoId],
     );
+    return 'chargeback registrado; repasse bloqueado para análise, sem novo estorno';
   });
 }
 
@@ -933,9 +991,9 @@ async function processarContestacao(ctx: Contexto, casoId: string) {
   if (!caso.pagamentoIds.length) return 'chargeback sem pagamento associado';
   let registrados = 0;
   for (const pagamentoId of caso.pagamentoIds) {
-    const [pedido] = await ctx.banco.query('select id, total_centavos from pedidos where mp_pagamento_id = $1', [pagamentoId]);
     const situacao = caso.coverageApplied === true ? 'LOJA_FAVORAVEL' : caso.coverageApplied === false ? 'LOJA_DESFAVORAVEL' : 'ABERTA';
     await ctx.banco.transacao(async (tx) => {
+      const [pedido] = await tx.query('select id, total_centavos from pedidos where mp_pagamento_id = $1 and not teste for update', [pagamentoId]);
       await tx.query(
         `insert into contestacoes_mp (mp_caso_id, mp_pagamento_id, pedido_id, valor_centavos, status, coverage_applied, motivo, prazo_resposta)
          values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -958,16 +1016,19 @@ async function processarContestacao(ctx: Contexto, casoId: string) {
         );
       } else if (pedido?.id && situacao === 'LOJA_FAVORAVEL') {
         await tx.query(
-          `update repasses set status = 'A_PAGAR', erro = null, tentar_depois = now(), atualizado_em = now()
+          `update repasses set status = case when mp_payout_id is null then 'A_PAGAR' else 'ENVIADO' end,
+               erro = null, tentar_depois = now(), atualizado_em = now()
            where pedido_id = $1 and status = 'BLOQUEADO'
-             and not exists (select 1 from contestacoes_mp c where c.pedido_id = $1 and c.status = 'ABERTA')`,
+             and not exists (select 1 from contestacoes_mp c where c.pedido_id = $1 and c.status in ('ABERTA','LOJA_DESFAVORAVEL'))
+             and not exists (select 1 from rewards_estornos e where e.pedido_id = $1)
+             and not exists (select 1 from estornos e where e.pedido_id = $1)`,
           [pedido.id],
         );
       } else if (pedido?.id && situacao === 'LOJA_DESFAVORAVEL') {
+        await reverterRewards(tx, pedido.id, 'Contestação confirmada');
         await tx.query(
           `update repasses set status = 'CANCELADO', erro = 'Chargeback confirmado; repasse cancelado.', atualizado_em = now()
-           where pedido_id = $1 and status in ('A_PAGAR', 'BLOQUEADO')
-             and not exists (select 1 from contestacoes_mp c where c.pedido_id = $1 and c.status = 'ABERTA')`,
+           where pedido_id = $1 and status in ('A_PAGAR','BLOQUEADO') and mp_payout_id is null`,
           [pedido.id],
         );
       }
@@ -1015,7 +1076,8 @@ export async function pedidosNovosDaLoja(banco: Banco, lojaId: string) {
 export async function financeiroDaLoja(banco: Banco, usuarioId: string) {
   const loja = await lojaDoUsuario(banco, usuarioId);
   const retidos = await banco.query(
-    `select subtotal_centavos, taxa_entrega_centavos, comissao_bps, taxa_pagamento_online_bps, acrescimo_entregador_centavos, frete_provedor
+    `select greatest(0,subtotal_centavos-coalesce(desconto_centavos,0)) as subtotal_centavos,
+       taxa_entrega_centavos, comissao_bps, taxa_pagamento_online_bps, acrescimo_entregador_centavos, frete_provedor
      from pedidos where loja_id = $1 and not teste and status = any($2::text[])`,
     [loja.id, STATUS_COM_DINHEIRO_RETIDO],
   );
@@ -1033,21 +1095,24 @@ export async function financeiroDaLoja(banco: Banco, usuarioId: string) {
     0,
   );
   const repasses = await banco.query(
-    `select r.*, to_char(r.previsto_para, 'YYYY-MM-DD') as previsto, p.numero from repasses r join pedidos p on p.id = r.pedido_id
-     where r.loja_id = $1 order by r.criado_em desc limit 100`,
+    `select r.*, to_char(r.previsto_para, 'YYYY-MM-DD') as previsto, p.numero,
+       sum(r.valor_centavos) filter (where r.status='PAGO') over () as recebido,
+       sum(r.valor_centavos) filter (where r.status in ('A_PAGAR','ENVIANDO','ENVIADO','BLOQUEADO','FALHOU')) over () as aguardando
+     from repasses r join pedidos p on p.id = r.pedido_id
+     where r.loja_id = $1 and not p.teste order by r.criado_em desc, r.id limit 100`,
     [loja.id],
   );
-  const soma = (status: string) => repasses.filter((r) => r.status === status).reduce((s, r) => s + r.valor_centavos, 0);
-  const aguardando = repasses.filter((r) => ['A_PAGAR', 'ENVIANDO', 'ENVIADO', 'BLOQUEADO', 'FALHOU'].includes(r.status)).reduce((s, r) => s + r.valor_centavos, 0);
   return {
     plano: loja.plano,
     emGarantiaCentavos: emGarantia,
     pedidosEmGarantia: retidos.length,
-    aReceberCentavos: aguardando,
-    recebidoCentavos: soma('PAGO'),
+    aReceberCentavos: Number(repasses[0]?.aguardando ?? 0),
+    recebidoCentavos: Number(repasses[0]?.recebido ?? 0),
     repasses: repasses.map((r) => ({
       id: r.id,
       pedidoNumero: r.numero,
+      confirmacao: r.status === 'PAGO' ? (r.mp_transacao_id ? 'PAYOUTS' : 'MANUAL') : null,
+      transacaoPix: r.status === 'PAGO' ? r.mp_transacao_id ?? null : null,
       valorCentavos: r.valor_centavos,
       comissaoCentavos: r.comissao_centavos,
       taxaPagamentoOnlineCentavos: r.taxa_pagamento_online_centavos,
@@ -1072,12 +1137,14 @@ export async function listarRepasses(banco: Banco, status = 'A_PAGAR') {
 
 export async function marcarRepassePago(banco: Banco, id: string, comprovante: unknown) {
   if (!ehUuid(id)) throw naoEncontrado('Repasse não encontrado.');
-  exigir(typeof comprovante === 'string' && comprovante.trim().length >= 4, 'Informe o comprovante (ex.: ID do Pix).');
+  exigir(typeof comprovante === 'string' && comprovante.trim().length >= 4 && comprovante.length <= 200, 'Informe o comprovante (ex.: ID do Pix).');
   const [r] = await banco.query(
-    `update repasses set status = 'PAGO', pago_em = now(), comprovante = $2 where id = $1 and status = 'A_PAGAR' returning id`,
+    `update repasses x set status = 'PAGO', pago_em = now(), comprovante = $2
+       where id = $1 and status = 'A_PAGAR' and mp_idempotencia_key is null
+         and mp_payout_id is null and mp_transacao_id is null and ${REPASSE_LIBERADO} returning id`,
     [id, (comprovante as string).trim()],
   );
-  if (!r) throw conflito('Repasse não encontrado ou já pago.');
+  if (!r) throw conflito('Repasse indisponível. Confira entrega, estornos, contestações e pagamentos anteriores.');
 }
 
 export async function estornosComFalha(banco: Banco) {

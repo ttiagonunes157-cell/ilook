@@ -1,4 +1,7 @@
 import { construirApp } from './app';
+import { rotinaReservas } from './servicos/reservas';
+import { rotinaBuscaVisual } from './servicos/busca-visual';
+import { rotinaRewards } from './servicos/rewards';
 import { conectarBanco } from './banco';
 import { prepararCofre } from './cofre';
 import { migrar } from './banco/migrar';
@@ -10,6 +13,7 @@ import { processarFilaRepasses } from './servicos/repasses';
 import { processarFila as processarFilaSaques } from './servicos/saques';
 import { conferirAssinaturasPendentes, suspenderAssinaturasVencidas } from './servicos/assinaturas';
 import { preencherMunicipiosDeLojas } from './servicos/geografia';
+import { verificarSlaLojas } from './servicos/operacao-piloto';
 
 // Lê o arquivo .env desta pasta, se existir (Node 22).
 try {
@@ -44,6 +48,7 @@ if (mp.ficticio) app.log.warn('Mercado Pago FICTÍCIO: nenhum pagamento é real.
 if (!config.mpAccessToken || !config.mpWebhookSecret) app.log.warn('Mercado Pago indisponível: configure Access Token e assinatura secreta no ambiente para habilitar pagamentos e webhooks.');
 if (!config.googleMapsChave) app.log.warn('Sem GOOGLE_MAPS_API_KEY: taxa por distância só estima pela linha reta quando os pontos são conhecidos.');
 if (!payouts) app.log.warn('Payouts automáticos desligados: configure a aplicação própria do Mercado Pago Payouts e a URL HTTPS do webhook.');
+else if (!config.repassesAutomaticosHabilitados) app.log.warn('Novos repasses automáticos pausados. A conciliação de repasses continua ativa.');
 
 await app.listen({ port: config.porta, host: '0.0.0.0' });
 
@@ -57,6 +62,7 @@ const tarefaFinanceira = async () => {
     await suspenderAssinaturasVencidas(banco);
     await processarFilaRepasses({ banco, payouts, config, log: app.log });
     await processarFilaSaques({ banco, payouts, config, log: app.log });
+    await verificarSlaLojas({ banco, mp, payouts, push, config, log: app.log });
   } catch (erro) {
     app.log.error({ erro }, 'falha na rotina financeira');
   } finally {
@@ -67,8 +73,31 @@ await tarefaFinanceira();
 const financeiroTimer = setInterval(() => void tarefaFinanceira(), 60_000);
 financeiroTimer.unref();
 
+// Uma tarefa lenta de catálogo não pode atrasar a confirmação de pagamentos.
+let executando = false;
+const manutencao = async () => {
+  if (executando) return;
+  executando = true;
+  try {
+    const tarefas = [
+      // Mesmo com novas reservas desativadas, libere estoque já retido.
+      rotinaReservas({ banco, mp, push, config, log: app.log }),
+      banco.query("delete from feed_historico where visto_em < now() - interval '7 days'"),
+      config.recursos.rewards ? rotinaRewards(banco) : Promise.resolve(),
+      config.recursos.foto ? rotinaBuscaVisual(banco) : Promise.resolve(),
+    ];
+    (await Promise.allSettled(tarefas)).forEach((r, i) => {
+      if (r.status === 'rejected') app.log.error({ rotina: ['reservas','feed','rewards','foto'][i] }, 'Falha na rotina de catálogo');
+    });
+  } finally { executando = false; }
+};
+void manutencao();
+const timerCatalogo = setInterval(() => void manutencao(), 60_000);
+timerCatalogo.unref();
+
 const encerrar = async () => {
   clearInterval(financeiroTimer);
+  clearInterval(timerCatalogo);
   await app.close();
   await banco.fechar();
   process.exit(0);

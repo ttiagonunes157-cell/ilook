@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { alternarFavorito, meusFavoritos, obterLoja } from '../../src/api';
 import type { Produto } from '../../src/api/tipos';
 import { Etiqueta } from '../../src/componentes/AvisoDev';
@@ -113,7 +114,7 @@ export default function TelaLoja() {
                 accessibilityLabel={`Adicionar ${p.nome}`}
                 onPress={() => adicionarRapido(p)}
                 escala={0.88}
-                estilo={[estilos.mais, adicionado === p.id && { backgroundColor: cores.sucesso }]}
+                estilo={[estilos.mais, adicionado === p.id && vidro.disponivel]}
               >
                 <Text style={estilos.maisTexto}>{adicionado === p.id ? '✓' : '+'}</Text>
               </Tocavel>
@@ -176,12 +177,12 @@ const estilos = StyleSheet.create({
   produtoConteudo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   produtoNome: { fontSize: fonte.normal + 1, fontWeight: '600', color: cores.texto },
   preco: { fontSize: fonte.normal, fontWeight: '700', color: cores.azulEscuro, marginTop: 6 },
-  mais: { width: 40, height: 40, borderRadius: 20, backgroundColor: cores.azul, alignItems: 'center', justifyContent: 'center' },
+  mais: { ...vidro.escuro, width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   maisTexto: { color: cores.branco, fontSize: 24, fontWeight: '700', marginTop: -2 },
   barraPosicao: { position: 'absolute', left: 16, right: 16, bottom: 16 },
   barra: {
-    backgroundColor: cores.azulEscuro,
-    borderRadius: raio.md,
+    ...vidro.escuro,
+    borderRadius: raio.pilula,
     height: 54,
     paddingHorizontal: 18,
     flexDirection: 'row',

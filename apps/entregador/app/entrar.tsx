@@ -6,6 +6,7 @@ import { Botao } from '../../ilook/src/componentes/Botao';
 import { Campo } from '../../ilook/src/componentes/Campo';
 import { mensagemDeErro } from '../../ilook/src/api';
 import { useSessao } from '../../ilook/src/estado/sessao';
+import { IdentidadeGoogle } from '../../ilook/src/componentes/IdentidadeGoogle';
 
 export default function EntrarEntregador() {
   const { entrar } = useSessao();
@@ -28,6 +29,7 @@ export default function EntrarEntregador() {
         <Campo rotulo="Senha" valor={senha} aoMudar={setSenha} senha />
         {!!erro && <Text style={s.erro}>{erro}</Text>}
         <Botao titulo="Entrar" aoTocar={enviar} carregando={carregando} />
+        <IdentidadeGoogle aoEntrar={()=>router.replace('/entregador')}/>
         <Botao titulo="Criar cadastro de entregador" variante="secundario" aoTocar={() => router.push('/entregador/cadastro')} />
       </ScrollView>
     </KeyboardAvoidingView>

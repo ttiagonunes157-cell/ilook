@@ -1,0 +1,39 @@
+--- a/packages/shared/src/termos.ts
++++ b/packages/shared/src/termos.ts
+@@ -191,7 +191,7 @@
+   PRIVACIDADE: {
+     id: 'PRIVACIDADE',
+     titulo: 'Política de Privacidade',
+-    versao: '2026-12-11',
++    versao: '2026-12-23',
+     resumo: 'Quais dados o Ilook usa, para quê, com quem compartilha, por quanto tempo guarda e quais são os seus direitos (LGPD).',
+     secoes: [
+       {
+@@ -207,7 +207,9 @@
+           'Conta: nome, CPF, data de nascimento, celular, e-mail e senha (guardada só em forma embaralhada, que nem o Ilook consegue ler).',
+           'Pedidos: endereço de entrega, itens, valores e histórico.',
+           'Lojas: CPF ou CNPJ, razão social, endereço da loja, responsável e dados de recebimento (chave Pix ou conta bancária).',
+-          'Entregadores: veículo, placa, CNH, chave Pix e a localização enquanto disponível ou em corrida.',
++          'Entregadores: veículo, placa, documentos de identificação e do veículo, selfie, CNH quando aplicável, chave Pix e localização. Com a sua permissão, a localização pode ser atualizada em segundo plano enquanto você estiver disponível ou em uma entrega, para oferecer corridas e atualizar o rastreamento.',
++          'Conta Google opcional: ao vincular a conta, conferimos o e-mail e o identificador do Google. Guardamos uma representação protegida desse identificador para autenticação e recuperação do acesso.',
++          'Fotos enviadas para procurar produtos são processadas para encontrar itens semelhantes. Lojas podem publicar fotos e vídeos. Também tratamos reservas, interações com o Feed e o histórico de pontos quando esses recursos estão ativos.',
+           'Pagamentos: o Mercado Pago processa Pix e cartão. O Ilook não recebe nem guarda número de cartão.',
+         ],
+       },
+@@ -234,14 +236,14 @@
+       {
+         titulo: '6. Por quanto tempo guardamos',
+         paragrafos: [
+-          'Enquanto a conta existir. Ao excluir a conta, seus dados pessoais são apagados ou anonimizados; registros de pedidos e pagamentos ficam guardados pelo prazo que a lei fiscal exige (em geral 5 anos), sem uso para outros fins.',
++          'A exclusão encerra as sessões, remove o vínculo com o Google e substitui os dados de identificação do perfil de usuário. Podem permanecer registros de pedidos, pagamentos e cadastros operacionais de lojas e entregadores. [Definir as finalidades, os prazos de retenção por categoria e o procedimento de descarte, inclusive em cópias de segurança.]',
+         ],
+       },
+       {
+         titulo: '7. Seus direitos',
+         paragrafos: [
+           'Você pode pedir: confirmação de que usamos seus dados, acesso, correção, anonimização ou eliminação, portabilidade, informação sobre compartilhamento e revogação do consentimento (art. 18 da LGPD).',
+-          `A exclusão da conta é feita pelo próprio app (Perfil > Excluir minha conta). Os outros pedidos: ${CONTATO}. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).`,
++          `Você pode excluir a conta pelo perfil no app ou na página Excluir conta do iLook, sem precisar instalar o aplicativo. Para outros pedidos, escreva para ${CONTATO}. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).`,
+         ],
+       },
+       {

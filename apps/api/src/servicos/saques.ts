@@ -4,7 +4,7 @@ import type { Config } from '../config';
 import { decifrar, cifrar } from '../cofre';
 import { conflito, exigir, naoEncontrado, proibido } from '../erros';
 import { identificarChavePix, validarChavePix, validarTitularidadeChavePix } from '@ilook/shared';
-import type { ClientePayoutsHttp, TipoChavePixPayout } from '../mercadopago/payouts';
+import { conferirPayout, type ClientePayoutsHttp, type TipoChavePixPayout } from '../mercadopago/payouts';
 import { ErroMercadoPago } from '../mercadopago/cliente';
 import { entregadorDoUsuario } from './entregadores';
 import { avisarUsuario, type EnviadorPush } from '../avisos/push';
@@ -85,6 +85,9 @@ export async function solicitar(ctx: Contexto, usuarioId: string, valor: unknown
   const solicitado = await ctx.banco.transacao(async (tx) => {
     const [atual] = await tx.query('select * from entregadores where id=$1 for update', [e.id]);
     if (atual.situacao !== 'APROVADO') throw conflito('Só entregadores aprovados podem solicitar saque.');
+    if (!ctx.config.saquesPixHabilitados || !ctx.payouts) {
+      throw conflito('Saques Pix estão indisponíveis no momento. O valor continua na sua carteira.');
+    }
     if (!atual.identidade_verificada_em || !atual.chave_pix_validada_em) throw conflito('A identidade e a chave Pix precisam estar validadas pela equipe antes do primeiro saque.');
     const [bloqueio] = await tx.query("select c.id from contestacoes_mp c join pedidos p on p.id=c.pedido_id where p.entregador_id=$1 and c.status='ABERTA' limit 1", [e.id]);
     if (bloqueio) throw conflito('Há uma contestação em análise que bloqueia o saque temporariamente.');
@@ -136,9 +139,12 @@ async function estornarReserva(ctx: Contexto, saqueId: string, falha: string) {
 
 /** Só roda no servidor quando a operação de Payouts foi habilitada pelo operador. */
 export async function processarFila(ctx: Contexto) {
-  if (!ctx.payouts || !ctx.config.saquesPixHabilitados) return;
-  const fila = await ctx.banco.query<{ id: string }>("select id from saques_entregador where status='SOLICITADO' and tentar_depois<=now() order by criado_em limit 20");
-  for (const { id } of fila) await enviar(ctx, id);
+  if (!ctx.payouts) return;
+  if (ctx.config.saquesPixHabilitados) {
+    const fila = await ctx.banco.query<{ id: string }>("select id from saques_entregador where status='SOLICITADO' and tentar_depois<=now() order by criado_em limit 20");
+    for (const { id } of fila) await enviar(ctx, id);
+  }
+  // Consultar envios anteriores mesmo quando a operação estiver pausada.
   const pendentes = await ctx.banco.query<{ id: string; mp_payout_id: string; mp_transacao_id: string }>(
     "select id,mp_payout_id,mp_transacao_id from saques_entregador where status='ENVIADO' and tentar_depois<=now() and mp_payout_id is not null and mp_transacao_id is not null order by enviado_em limit 50",
   );
@@ -150,6 +156,16 @@ async function enviar(ctx: Contexto, id: string) {
   const claim = await ctx.banco.transacao(async (tx) => {
     const [s] = await tx.query("select * from saques_entregador where id=$1 and status='SOLICITADO' and tentar_depois<=now() for update", [id]);
     if (!s) return null;
+    // A aprovação pode mudar entre a reserva de saldo e a tentativa de envio.
+    // Mantenha a mesma reserva e chave de idempotência enquanto a equipe revisa.
+    const [titular]=await tx.query('select situacao,identidade_verificada_em,chave_pix_validada_em,chave_pix from entregadores where id=$1 for update',[s.entregador_id]);
+    const [disputa]=await tx.query("select 1 from contestacoes_mp c join pedidos p on p.id=c.pedido_id where p.entregador_id=$1 and c.status='ABERTA' limit 1",[s.entregador_id]);
+    if(titular?.situacao!=='APROVADO'||!titular.identidade_verificada_em||!titular.chave_pix_validada_em||
+        !titular.chave_pix||disputa||decifrar(titular.chave_pix)!==decifrar(s.chave_pix_cifrada)){
+      await tx.query("update saques_entregador set tentar_depois=now()+interval '10 minutes',erro=$2,atualizado_em=now() where id=$1",
+        [id,'Saque aguardando revisão do cadastro, da chave Pix ou de contestação.']);
+      return null;
+    }
     await tx.query("update saques_entregador set status='ENVIANDO',tentativas=tentativas+1,atualizado_em=now(),erro=null where id=$1", [id]);
     return s;
   });
@@ -177,7 +193,9 @@ async function conferir(ctx: Contexto, saqueId: string, payoutId: string, transa
   if (!ctx.payouts) return;
   try {
     const r = await ctx.payouts.obterTransacao(payoutId,transacaoId);
-    if ((r.status === 'success' && r.detalhe === 'accredited') || (r.status === 'processed' && r.detalhe === 'approved')) {
+    const [saque] = await ctx.banco.query("select valor_centavos from saques_entregador where id=$1 and mp_payout_id=$2 and mp_transacao_id=$3 and status='ENVIADO'",[saqueId,payoutId,transacaoId]);
+    if (!saque) return;
+    if (conferirPayout(r,payoutId,transacaoId,`saque_${saqueId}`,Number(saque.valor_centavos))) {
       const [pago]=await ctx.banco.query<{entregador_id:string}>("update saques_entregador set status='PAGO',pago_em=coalesce(pago_em,now()),erro=null,atualizado_em=now() where id=$1 and status='ENVIADO' returning entregador_id", [saqueId]);
       if(pago) await notificarSaque(ctx,pago.entregador_id,saqueId,'SAQUE_CONCLUIDO','Saque concluído','O Pix foi confirmado pelo Mercado Pago.');
     } else if (['error','rejected','canceled'].includes(r.status)) {

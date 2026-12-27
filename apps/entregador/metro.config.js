@@ -20,6 +20,13 @@ config.resolver.extraNodeModules = {
 // enxerga dois dispatchers e a tela quebra com “Invalid hook call”.
 const resolverPadrao = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, nomeModulo, plataforma) => {
+  // Os hooks das telas compartilhadas precisam do mesmo contexto do Stack
+  // do Entregador. Resolver pelo diretório do comprador cria outro Router.
+  if (nomeModulo === 'expo-router' || nomeModulo.startsWith('expo-router/') ||
+      nomeModulo === 'react-native' || nomeModulo === 'react-native-web' ||
+      nomeModulo === 'react-native-safe-area-context') {
+    context = { ...context, originModulePath: path.join(__dirname, 'app', '_layout.tsx') };
+  }
   if (nomeModulo === 'react' || nomeModulo.startsWith('react/')) {
     const relativo = nomeModulo === 'react' ? 'index.js' : `${nomeModulo.slice('react/'.length)}.js`;
     return context.resolveRequest(context, path.join(reactUnico, relativo), plataforma);

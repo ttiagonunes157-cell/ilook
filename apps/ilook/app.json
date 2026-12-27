@@ -28,8 +28,8 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "A localização é usada quando você fica disponível ou está em uma entrega para mostrar corridas próximas e atualizar o rastreio.",
-          "locationAlwaysAndWhenInUsePermission": "Enquanto você estiver online ou em uma entrega, o iLook mantém o rastreio atualizado mesmo com o app em segundo plano. Offline, o rastreio é encerrado.",
+          "locationWhenInUsePermission": "Use sua localização para detectar a cidade ou filtrar peças por distância. Se trabalhar como entregador, o iLook usa o GPS enquanto estiver online ou em uma entrega.",
+          "locationAlwaysAndWhenInUsePermission": "Se você trabalhar como entregador, a localização continua atualizando durante uma entrega mesmo com o app em segundo plano. O rastreio termina quando você fica offline ou conclui a entrega.",
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true,
           "isIosBackgroundLocationEnabled": true
@@ -38,11 +38,13 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "O Ilook usa suas fotos para você colocar a foto dos produtos e da loja.",
-          "cameraPermission": "O Ilook usa a câmera para você fotografar os produtos e a loja.",
-          "microphonePermission": false
+          "photosPermission": "Escolha imagens para a busca ou envie fotos e vídeos da sua loja.",
+          "cameraPermission": "Use a câmera para buscar peças, fotografar produtos, gravar vídeos ou validar reservas.",
+          "microphonePermission": "Grave o áudio dos vídeos da sua loja quando escolher filmar."
         }
       ],
+      ["expo-camera", {"cameraPermission":"Use a câmera para buscar peças, fotografar produtos, gravar vídeos ou validar reservas.","microphonePermission":"Grave o áudio dos vídeos da sua loja quando escolher filmar.","recordAudioAndroid":true}],
+      "expo-video",
       [
         "expo-notifications",
         {
@@ -52,6 +54,7 @@
     ],
     "android": {
       "package": "com.ilook.app",
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

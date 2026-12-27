@@ -15,6 +15,8 @@ import {
   type IdDocumento,
 } from '@ilook/shared';
 import { cores, fonte, marca, raio } from '@ilook/ui';
+import { vidro } from '../src/componentes/Vidro';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErroApi, mensagemDeErro } from '../src/api';
 import { Botao } from '../src/componentes/Botao';
 import { Campo } from '../src/componentes/Campo';
@@ -188,7 +190,7 @@ function CadastroCliente({ voltar }: { voltar?: string }) {
           <Botao titulo="Entrar com este e-mail" variante="secundario" aoTocar={() => router.replace({ pathname: '/entrar', params: voltar ? { voltar } : {} })} />
         )}
       </ScrollView>
-      <View style={estilos.rodape}>
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={estilos.rodape}>
         {passo > 0 && (
           <Botao
             titulo="Voltar"
@@ -208,7 +210,7 @@ function CadastroCliente({ voltar }: { voltar?: string }) {
           desativado={naTelaDosTermos && (!aceitaTermos || !aceitaPrivacidade)}
           estilo={{ flex: 2 }}
         />
-      </View>
+      </SafeAreaView>
       <ModalDocumento id={documento} aoFechar={() => setDocumento(null)} />
     </View>
   );
@@ -218,14 +220,14 @@ const estilos = StyleSheet.create({
   titulo: { fontSize: fonte.titulo, fontWeight: '800', color: cores.azulEscuro },
   sub: { color: cores.textoSuave, marginTop: 4, marginBottom: 18 },
   erro: { color: cores.erro, marginBottom: 12 },
-  progresso: { padding: 16, paddingBottom: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: cores.borda },
+  progresso: { ...vidro.topo, padding: 16, paddingBottom: 12, gap: 8 },
   passoTexto: { fontWeight: '700', color: cores.azulEscuro },
   resumo: { backgroundColor: cores.fundo, borderRadius: raio.md, padding: 14, marginBottom: 12 },
   resumoNome: { fontSize: fonte.media, fontWeight: '700', color: cores.texto },
   aceite: { color: cores.texto, fontSize: fonte.normal, lineHeight: 21 },
-  rodape: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: cores.borda },
+  rodape: { ...vidro.rodape, flexDirection: 'row', gap: 10, padding: 16 },
   opcao: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: raio.lg, borderWidth: 1.5, borderColor: cores.borda, backgroundColor: cores.branco },
-  icone: { width: 52, height: 52, borderRadius: 14, backgroundColor: cores.azulEletrico, alignItems: 'center', justifyContent: 'center' },
+  icone: { ...vidro.primario, width: 52, height: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   opcaoTitulo: { fontSize: fonte.media + 1, fontWeight: '800', color: cores.texto },
   opcaoTexto: { color: cores.textoSuave, marginTop: 2 },
   marca: { alignItems: 'center', marginVertical: 10 },

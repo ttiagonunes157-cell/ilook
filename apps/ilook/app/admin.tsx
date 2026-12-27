@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { useRecursos } from '../src/recursos';
+import { useSessao } from '../src/estado/sessao';
+import { router } from 'expo-router';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { formatarReais, mascararDocumento, ROTULO_VEICULO } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
@@ -11,6 +14,8 @@ import { usarDados } from '../src/usarDados';
 
 /** Administração do Ilook: aprovar lojas e registrar os repasses feitos às lojas. */
 export default function Admin() {
+  const recursos = useRecursos();
+  const { usuario } = useSessao();
   const resumo = usarDados(resumoAdmin, []);
   const lojas = usarDados(lojasEmAnalise, []);
   const pix = usarDados(lojasPixPendente, []);
@@ -24,6 +29,8 @@ export default function Admin() {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: cores.fundo }} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <Text style={estilos.secao}>Visão geral do Ilook</Text>
+      {usuario?.admin && recursos.feed && <Botao variante="secundario" titulo="Moderar o Feed" aoTocar={()=>router.push('/admin-feed')} />}
+      {usuario?.admin && recursos.rewards && <Botao variante="secundario" titulo="Gerenciar iLook Rewards" aoTocar={()=>router.push('/admin-rewards')} />}
       {resumo.dados && <View style={estilos.cartao}>
         <Text style={estilos.suave}>Lojas aprovadas: {resumo.dados.lojas_ativas} · Em análise: {resumo.dados.lojas_em_analise}</Text>
         <Text style={estilos.suave}>Pedidos hoje: {resumo.dados.pedidos_hoje} · Vendas concluídas: {formatarReais(Number(resumo.dados.vendas_hoje))}</Text>

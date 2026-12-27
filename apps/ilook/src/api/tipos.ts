@@ -109,6 +109,7 @@ export type Produto = {
 };
 
 export type ItemCarrinho = {
+  videoId?: string;
   produto: Produto;
   quantidade: number;
   variacao?: string;
@@ -200,6 +201,8 @@ export type Financeiro = {
     pedidoNumero: number;
     valorCentavos: number;
     comissaoCentavos: number;
+    confirmacao?: 'PAYOUTS' | 'MANUAL' | null;
+    transacaoPix?: string | null;
     status: 'A_PAGAR' | 'ENVIANDO' | 'ENVIADO' | 'PAGO' | 'BLOQUEADO' | 'FALHOU' | 'CANCELADO';
     taxaPagamentoOnlineCentavos: number;
     previstoPara: string;
@@ -247,6 +250,7 @@ export type OperacaoCidadeAdmin = {
 // ---------------------------------------------------------------- Entregador
 
 export type EntregadorEu = {
+  localizacaoConsentida?: boolean;
   id: string;
   situacao: 'EM_ANALISE' | 'APROVADO' | 'REPROVADO' | 'BLOQUEADO';
   motivo: string | null;

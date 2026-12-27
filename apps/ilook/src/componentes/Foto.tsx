@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from './Vidro';
 import { enderecoImagem, mensagemDeErro } from '../api';
 import { escolherFoto, temCamera, type FormatoFoto, type FotoEscolhida, type Origem } from '../fotos';
 
@@ -112,7 +113,7 @@ const estilos = StyleSheet.create({
   titulo: { fontSize: fonte.normal, fontWeight: '700', color: cores.texto, marginBottom: 8 },
   previa: { width: '100%', borderRadius: raio.md, borderWidth: 1, borderColor: cores.borda },
   botoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  botao: { paddingHorizontal: 14, height: 40, borderRadius: raio.md, borderWidth: 1.5, borderColor: cores.azul, justifyContent: 'center' },
+  botao: { ...vidro.claro, paddingHorizontal: 14, height: 40, borderRadius: raio.md, justifyContent: 'center' },
   botaoTexto: { color: cores.azul, fontWeight: '700' },
   dica: { color: cores.textoSuave, fontSize: fonte.pequena + 1, marginTop: 8 },
   erro: { color: cores.erro, marginTop: 8 },

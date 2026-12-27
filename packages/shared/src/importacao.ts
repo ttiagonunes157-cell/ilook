@@ -28,7 +28,8 @@ export type ResultadoPlanilha = {
   avisos: string[];
 };
 
-type Campo = 'codigo' | 'nome' | 'preco' | 'descricao' | 'opcoes' | 'disponivel';
+export type CampoPlanilha = 'codigo' | 'nome' | 'preco' | 'descricao' | 'opcoes' | 'cor' | 'disponivel';
+type Campo=CampoPlanilha;
 
 export const LIMITE_IMPORTACAO = 1000;
 
@@ -37,8 +38,9 @@ const SINONIMOS: Record<Campo, string[]> = {
   nome: ['nome', 'produto', 'nome do produto', 'item', 'titulo', 'descricao do produto'],
   preco: ['preco', 'valor', 'preco de venda', 'preco venda', 'valor de venda', 'pv', 'preco unitario', 'valor unitario'],
   descricao: ['descricao', 'detalhes', 'observacao', 'obs', 'descricao curta'],
-  opcoes: ['opcoes', 'tamanho', 'tamanhos', 'cor', 'cores', 'variacao', 'variacoes', 'grade', 'numeracao', 'numero'],
-  disponivel: ['disponivel', 'ativo', 'situacao', 'status', 'estoque', 'qtd', 'quantidade', 'saldo'],
+  opcoes: ['opcoes', 'tamanho', 'tamanhos', 'variacao', 'variacoes', 'grade', 'numeracao', 'numero'],
+  cor: ['cor','cores','color'],
+  disponivel: ['estoque', 'qtd', 'quantidade', 'saldo','disponivel', 'ativo', 'situacao', 'status'],
 };
 
 const normalizar = (t: string) =>
@@ -54,7 +56,8 @@ const normalizar = (t: string) =>
 function celulas(texto: string): string[][] {
   const limpo = texto.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const primeira = limpo.split('\n').find((l) => l.trim()) ?? '';
-  const sep = primeira.includes('\t') ? '\t' : (primeira.match(/;/g)?.length ?? 0) >= (primeira.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const fora = primeira.replace(/"(?:[^"]|"")*"/g,'');
+  const sep = fora.includes('\t') ? '\t' : (fora.match(/;/g)?.length ?? 0) >= (fora.match(/,/g)?.length ?? 0) ? ';' : ',';
   const linhas: string[][] = [];
   let linha: string[] = [];
   let campo = '';
@@ -78,6 +81,7 @@ function celulas(texto: string): string[][] {
       campo = '';
     } else campo += c;
   }
+  if (aspas) throw new Error('A planilha contém aspas sem fechamento.');
   if (campo !== '' || linha.length) {
     linha.push(campo);
     linhas.push(linha);
@@ -114,8 +118,16 @@ const separarOpcoes = (texto: string) =>
     .filter(Boolean);
 
 /** Lê a planilha colada ou o CSV. Não confere preço mínimo etc.: isso o servidor faz, linha a linha. */
-export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
-  const tabela = celulas(texto ?? '');
+export function cabecalhoPlanilha(texto:string):string[]{
+  try {return celulas(texto)[0]??[];}catch{return [];}
+}
+
+export function lerPlanilhaProdutos(texto: string, mapa:Partial<Record<Campo,number>>={}): ResultadoPlanilha {
+  const invalida=(motivo:string):ResultadoPlanilha=>({produtos:[],colunas:{},avisos:[motivo]});
+  if(texto?.length>2_000_000)return invalida('Divida a planilha em lotes menores.');
+  let tabela:string[][];
+  try { tabela = celulas(texto ?? ''); }
+  catch {return invalida('Confira as aspas da planilha. Há um campo sem fechamento.');}
   const avisos: string[] = [];
   if (!tabela.length) return { produtos: [], colunas: {}, avisos: ['A planilha está vazia.'] };
 
@@ -131,6 +143,15 @@ export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
       }
     }
   }
+  for(const campo of Object.keys(SINONIMOS) as Campo[]){
+    const pos=mapa[campo];
+    if(pos===undefined)continue;
+    if(pos===-1)delete indice[campo];
+    else if(Number.isInteger(pos)&&pos>=0&&pos<cabecalho.length)indice[campo]=pos;
+    else return invalida('Selecione uma coluna válida.');
+  }
+  if(new Set(Object.values(indice)).size!==Object.keys(indice).length)return invalida('Uma coluna não pode ser usada para dois campos. Ajuste o mapeamento.');
+  if(Object.keys(mapa).length && (indice.nome===undefined||indice.preco===undefined))return invalida('Selecione as colunas de nome e preço.');
   let dados = tabela.slice(1);
   if (indice.nome === undefined) {
     // Sem cabeçalho conhecido: entende como "nome, preço" (e o resto ignora).
@@ -153,15 +174,19 @@ export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
       nome,
       precoCentavos,
       descricao: pega(l, 'descricao'),
-      variacoes: separarOpcoes(pega(l, 'opcoes')),
+      variacoes: pega(l,'cor') && pega(l,'opcoes') ? [pega(l,'cor')+' / '+pega(l,'opcoes')] : separarOpcoes(pega(l, 'opcoes')||pega(l,'cor')),
       disponivel: lerDisponivel(pega(l, 'disponivel')),
     };
-    const qtd = Number(pega(l, 'disponivel').replace(',', '.'));
-    if (pega(l, 'disponivel').trim() !== '' && Number.isInteger(qtd) && qtd >= 0) {
+    const saldo = pega(l,'disponivel').trim();
+    const qtd = Number(saldo.replace(',', '.'));
+    if (/^\d+([.,]0+)?$/.test(saldo) && Number.isInteger(qtd) && qtd <= 1_000_000) {
       p.estoqueControlado = true;
       p.estoque = qtd;
+    } else if (saldo && !['sim','s','ativo','disponivel','true','nao','n','inativo','indisponivel','esgotado','false','pausado','sem estoque'].includes(normalizar(saldo))) {
+      p.erro = 'Quantidade inválida. Informe um número inteiro de 0 a 1.000.000.';
     }
-    if (!nome) p.erro = 'Sem nome.';
+    if (dados!==tabela && l.length>cabecalho.length) p.erro='Mais células que o cabeçalho. Confira separadores e casas decimais.';
+    else if (!nome) p.erro = 'Sem nome.';
     else if (precoCentavos === null || precoCentavos <= 0) p.erro = precoTexto ? `Preço não entendido: "${precoTexto}".` : 'Sem preço.';
     return p;
   });
@@ -171,7 +196,7 @@ export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
   const produtos: ProdutoImportado[] = [];
   const grupos = new Map<string, ProdutoImportado[]>();
   for (const p of brutos) {
-    const chave = `${normalizar(p.nome)}|${p.precoCentavos}`;
+    const chave = JSON.stringify([p.codigo.trim().toLowerCase(), normalizar(p.nome), p.precoCentavos]);
     const grupo = !p.erro && p.variacoes.length ? grupos.get(chave) : undefined;
     if (grupo) grupo.push(p);
     else {
@@ -185,21 +210,30 @@ export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
     const comEstoque = grupo.filter((g) => g.disponivel);
     const fonte = comEstoque.length ? comEstoque : grupo;
     primeiro.linhas = grupo.flatMap((g) => g.linhas);
-    primeiro.variacoes = [...new Set(fonte.flatMap((g) => g.variacoes))];
+    const opcoes = [...new Set(fonte.flatMap((g) => g.variacoes))];
     primeiro.disponivel = comEstoque.length > 0;
     primeiro.codigo = grupo.find((g) => g.codigo)?.codigo ?? '';
     if (grupo.some((g) => g.estoqueControlado)) {
-      const mapa: Record<string,number> = {};
+      const mapa: Record<string,number> = Object.create(null);
       for (const g of grupo) {
         const variacao = g.variacoes[0];
-        if (variacao) mapa[variacao] = g.estoque ?? (g.disponivel ? 1 : 0);
+        if (g.variacoes.length !== 1 || g.estoque == null || Object.hasOwn(mapa,variacao)) {
+          primeiro.erro = 'Use uma linha por opção, sem repetir, e informe cada quantidade.';
+          break;
+        }
+        mapa[variacao] = g.estoque;
       }
       primeiro.estoqueControlado = true;
       primeiro.estoqueVariacoes = mapa;
       primeiro.estoque = null;
       primeiro.variacoes = Object.entries(mapa).filter(([,q])=>q>0).map(([v])=>v);
       primeiro.disponivel = primeiro.variacoes.length > 0;
-    }
+    } else primeiro.variacoes = opcoes;
+  }
+  // Se uma opção falhou, não substituir a grade inteira pelas outras linhas do mesmo SKU.
+  const invalidos = new Set(brutos.filter(p=>p.erro && p.codigo).map(p=>p.codigo.toLowerCase()));
+  for (const p of produtos) {
+    if (!p.erro && invalidos.has(p.codigo.toLowerCase())) p.erro='Corrija todas as linhas deste código antes de importar.';
   }
   const juntados = brutos.length - produtos.length;
   if (juntados > 0) avisos.push(`${juntados} linha(s) eram tamanhos ou cores de outro produto e foram juntadas: uma foto vale para a grade toda.`);
@@ -207,6 +241,17 @@ export function lerPlanilhaProdutos(texto: string): ResultadoPlanilha {
     avisos.push(`A planilha tem ${produtos.length} produtos; importe até ${LIMITE_IMPORTACAO} de cada vez.`);
   }
   return { produtos, colunas, avisos };
+}
+
+/** Na prévia aparecem opções disponíveis. O inventário enviado inclui também as esgotadas. */
+export function prepararImportacao(planilha: ResultadoPlanilha) {
+  return planilha.produtos.filter(p=>!p.erro).map(p=>({
+    codigo:p.codigo, nome:p.nome, precoCentavos:p.precoCentavos,
+    descricao:planilha.colunas.descricao ? p.descricao : undefined,
+    variacoes:p.estoqueVariacoes ? Object.keys(p.estoqueVariacoes) : planilha.colunas.opcoes || planilha.colunas.cor ? p.variacoes : undefined,
+    disponivel:planilha.colunas.disponivel ? p.disponivel : undefined,
+    estoqueControlado:p.estoqueControlado, estoque:p.estoque, estoqueVariacoes:p.estoqueVariacoes,
+  }));
 }
 
 /** Modelo para baixar e preencher (CSV com ; que o Excel brasileiro abre direto). */

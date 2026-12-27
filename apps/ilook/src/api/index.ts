@@ -34,12 +34,17 @@ import type {
   Usuario,
 } from './tipos';
 
-export const URL_API = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3333').replace(/\/$/, '');
+export const URL_API = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3333').replace(/\/+$/, '');
 
 /** Endereço completo de uma foto que a API devolveu (ex.: /imagens/…). */
 export const enderecoImagem = (caminho: string | null | undefined) => (caminho ? `${URL_API}${caminho}` : null);
 
 let tokenAtual: string | null = null;
+let aoRevogar: (() => Promise<void>) | undefined;
+export function aoPerderSessao(escutar: () => Promise<void>) {
+  aoRevogar = escutar;
+  return () => { if (aoRevogar === escutar) aoRevogar = undefined; };
+}
 export const definirToken = (t: string | null) => {
   tokenAtual = t;
 };
@@ -54,22 +59,35 @@ export class ErroApi extends Error {
   }
 }
 
-async function chamar<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
+export async function chamar<T>(metodo: string, caminho: string, corpo?: unknown, token = tokenAtual): Promise<T> {
   let r: Response;
+  const controlador = new AbortController();
+  const timeout = setTimeout(() => controlador.abort(), caminho === '/minha-loja/feed' && metodo === 'POST' ? 120_000 : 25_000);
   try {
     r = await fetch(`${URL_API}${caminho}`, {
       method: metodo,
       headers: {
         ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...(tokenAtual ? { Authorization: `Bearer ${tokenAtual}` } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      signal: controlador.signal,
     });
-  } catch {
+  } catch (erro) {
+    if (erro instanceof Error && erro.name === 'AbortError') {
+      throw new ErroApi(0, 'O servidor demorou para responder. Confira a conexão e tente de novo.');
+    }
     throw new ErroApi(0, 'Sem conexão com o servidor do Ilook. Confira a internet e tente de novo.');
+  } finally {
+    clearTimeout(timeout);
   }
   if (r.status === 204) return undefined as T;
   const dados = await r.json().catch(() => null);
+  // Uma resposta atrasada da conta anterior não pode desconectar a próxima.
+  if (r.status === 401 && token && token === tokenAtual && caminho !== '/sessoes') {
+    tokenAtual = null;
+    await aoRevogar?.();
+  }
   if (!r.ok) throw new ErroApi(r.status, dados?.erro ?? 'Algo deu errado. Tente de novo.', dados?.campos);
   return dados as T;
 }
@@ -92,6 +110,7 @@ export const aceitarTermos = (aceites: Aceites) => chamar<Usuario>('POST', '/con
 export const excluirConta = (senha: string) => chamar<void>('POST', '/contas/excluir', { senha });
 export const entrar = (email: string, senha: string) => chamar<Sessao>('POST', '/sessoes', { email, senha });
 export const sair = () => chamar<void>('DELETE', '/sessoes');
+export const sairDeTodos = (senha: string) => chamar<void>('POST', '/sessoes/encerrar-todas', { senha });
 export const eu = () => chamar<Usuario>('GET', '/eu');
 /** Celular que recebe notificação de pedido novo. */
 export const registrarAparelho = (token: string, plataforma: 'android' | 'ios') => chamar<void>('POST', '/aparelhos', { token, plataforma });
@@ -140,7 +159,7 @@ export const criarPedido = (d: { lojaId: string; itens: ItemCarrinho[]; endereco
     cupom: d.cupom,
     cotacaoFreteId: d.cotacaoFreteId,
     freteServicoId: d.freteServicoId,
-    itens: d.itens.map((i) => ({ produtoId: i.produto.id, quantidade: i.quantidade, variacao: i.variacao, observacao: i.observacao })),
+    itens: d.itens.map((i) => ({ produtoId: i.produto.id, quantidade: i.quantidade, variacao: i.variacao, observacao: i.observacao, videoId: i.videoId })),
   });
 /** Quanto fica a entrega neste endereço (mesmo cálculo do pedido; o servidor decide o valor). */
 export const cotarFrete = (lojaId: string, endereco: FormEndereco) => chamar<Frete>('POST', `/lojas/${lojaId}/frete`, { endereco });
@@ -243,6 +262,8 @@ export const consentirLocalizacaoEntregador = () => chamar<{consentido:boolean;v
 export const revogarLocalizacaoEntregador = () => chamar<{consentido:boolean}>('POST','/entregador/localizacao/consentimento',{aceito:false});
 export const ficarDisponivel = (disponivel: boolean) => chamar<EntregadorEu>('PATCH', '/entregador/eu', { disponivel });
 export const enviarPosicao = (lat: number, lng: number, simulada = false, precisaoMetros?: number) => chamar<void>('PUT', '/entregador/posicao', { lat, lng, simulada, precisaoMetros });
+export const enviarPosicaoEmSegundoPlano = (token: string, lat: number, lng: number, precisaoMetros?: number) =>
+  chamar<void>('PUT', '/entregador/posicao', { lat, lng, simulada: false, precisaoMetros }, token);
 export const ofertasDeCorrida = () => chamar<OfertaCorrida[]>('GET', '/entregador/ofertas');
 export const aceitarCorrida = (pedidoId: string) => chamar<Corrida>('POST', `/entregador/ofertas/${pedidoId}/aceitar`, {});
 export const corridaAtual = () => chamar<{ corrida: Corrida | null }>('GET', '/entregador/corrida');
@@ -261,6 +282,7 @@ export const documentoEntregadorAdmin = (id:string,tipo:string) => chamar<{tipo:
 export const decidirDocumentoEntregador = (id:string,tipo:string,decisao:'APROVADO'|'CORRECAO',motivo?:string) =>
   chamar('PATCH',`/admin/entregadores/${id}/documentos/${encodeURIComponent(tipo)}`,{decisao,motivo});
 export const carteiraEntregador = () => chamar<{
+  saquesHabilitados?: boolean;
   disponivelCentavos:number; ganhosAcumuladosCentavos:number; pendenteCentavos:number; sacadoCentavos:number;
   chavePixCadastrada:boolean; chavePixValidada:boolean;
   lancamentos:{tipo:string;valorCentavos:number;observacao:string|null;pedidoNumero:number|null;saqueStatus:string|null;em:string}[];

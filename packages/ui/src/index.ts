@@ -39,7 +39,7 @@ export const fonte = {
 
 export const marca = {
   nome: 'iLook',
-  nomeEntregador: 'Ilook Entregador',
-  nomePainel: 'Ilook para Lojas',
+  nomeEntregador: 'iLook Entregador',
+  nomePainel: 'iLook para Lojas',
   slogan: 'As lojas da sua cidade, na sua mão.',
 } as const;

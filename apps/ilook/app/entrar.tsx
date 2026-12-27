@@ -8,6 +8,7 @@ import { mensagemDeErro } from '../src/api';
 import { Botao } from '../src/componentes/Botao';
 import { Campo } from '../src/componentes/Campo';
 import { useSessao } from '../src/estado/sessao';
+import { IdentidadeGoogle } from '../src/componentes/IdentidadeGoogle';
 import { LogoMarca } from '../src/componentes/LogoMarca';
 
 type Form = { email: string; senha: string };
@@ -32,8 +33,7 @@ export default function Entrar() {
     setEnviando(true);
     try {
       await entrar(form.email, form.senha);
-      if (voltar) router.replace(voltar as never);
-      else router.back();
+      voltarAoApp();
     } catch (e) {
       setErroGeral(mensagemDeErro(e).includes('Entre na sua conta') ? 'E-mail ou senha incorretos.' : mensagemDeErro(e));
     } finally {
@@ -41,6 +41,11 @@ export default function Entrar() {
     }
   }
 
+  function voltarAoApp(){
+    if(typeof voltar==='string' && /^\/(?!\/)/.test(voltar) && !voltar.includes('\\')) router.replace(voltar as never);
+    else if(router.canGoBack()) router.back();
+    else router.replace('/');
+  }
   const mudar = (campo: keyof Form) => (v: string) => setForm((f) => ({ ...f, [campo]: v }));
 
   return (
@@ -54,6 +59,7 @@ export default function Entrar() {
         <Campo rotulo="Senha" valor={form.senha} aoMudar={mudar('senha')} senha erro={mostrarErros ? erros.senha : undefined} />
         {!!erroGeral && <Text style={estilos.erro}>{erroGeral}</Text>}
         <Botao titulo="Entrar" aoTocar={enviar} carregando={enviando} />
+        <IdentidadeGoogle aoEntrar={voltarAoApp}/>
         <Botao titulo="Ainda não tenho conta" variante="texto" aoTocar={() => router.replace({ pathname: '/cadastro', params: voltar ? { voltar } : {} })} estilo={{ marginTop: 5 }} />
       </View>
       <View style={estilos.privacidade}><Ionicons name="lock-closed-outline" size={15} color={cores.textoSuave} /><Text style={estilos.privacidadeTexto}>Seus dados são usados para acessar sua conta e seus pedidos.</Text></View>

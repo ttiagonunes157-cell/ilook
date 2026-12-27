@@ -100,6 +100,15 @@ export async function buscar(banco: Banco, termo: string, filtros: { municipioIb
 
 // ---------------------------------------------------------------- Lojista (só a própria loja)
 
+/** Até existir seleção explícita de filial, a mesma associação deve valer em todas as rotas. */
+export async function lojaDoColaborador(banco: Banco, usuarioId: string) {
+  const [membro] = await banco.query(
+    `select l.*,m.permissao as acesso_permissao,m.usuario_id as acesso_usuario_id
+     from loja_membros m join lojas l on l.id=m.loja_id
+     where m.usuario_id=$1 order by m.criado_em,m.loja_id limit 1`, [usuarioId]);
+  return membro;
+}
+
 export async function lojaDoUsuario(banco: Banco, usuarioId: string): Promise<Linha> {
   const [l] = await banco.query('select * from lojas where dono_id = $1', [usuarioId]);
   if (!l) throw proibido('Esta conta não tem loja.');
@@ -238,11 +247,14 @@ function lerProduto(corpo: any, parcial: boolean) {
     exigir(!controlado || porVariacao || (Number.isInteger(estoque) && Number(estoque) >= 0 && Number(estoque) <= 1_000_000), 'Informe o estoque total ou a quantidade de cada variação.');
     r.estoque_controlado = controlado;
     r.estoque = estoque;
+    // Ao voltar ao saldo total, não deixar o checkout consumir um mapa
+    // antigo de opções além do novo saldo informado.
+    if (!porVariacao) r.estoque_variacoes = '{}';
     if (controlado && (porVariacao ? Object.values(mapa).every((q:any)=>Number(q)===0) : estoque === 0)) r.disponivel = false;
   }
   if (!parcial || corpo?.estoqueVariacoes !== undefined) {
     const orig = corpo?.estoqueVariacoes && typeof corpo.estoqueVariacoes === 'object' && !Array.isArray(corpo.estoqueVariacoes) ? corpo.estoqueVariacoes : {};
-    const estoqueVariacoes: Record<string, number> = {};
+    const estoqueVariacoes: Record<string, number> = Object.create(null);
     for (const [nome, quantidade] of Object.entries(orig)) {
       exigir(nome.length <= 20 && Number.isInteger(quantidade) && Number(quantidade) >= 0 && Number(quantidade) <= 1_000_000, 'Confira o estoque de cada variação.');
       estoqueVariacoes[nome] = Number(quantidade);
@@ -303,18 +315,35 @@ export async function importarProdutosDaLoja(banco: Banco, lojaId: string, corpo
   const lista = Array.isArray(corpo?.produtos) ? corpo.produtos : null;
   exigir(!!lista && lista.length > 0, 'Mande a lista de produtos.');
   exigir(lista!.length <= LIMITE_IMPORTACAO, `Importe até ${LIMITE_IMPORTACAO} produtos de cada vez.`);
-  const existentes = await banco.query('select id, nome, codigo from produtos where loja_id = $1', [lojaId]);
+  // Caminho frequente do ERP. Não transportar o catálogo inteiro a cada lote.
+  const codigos = lista!.map((p:any)=>String(p?.codigo ?? '').trim().toLowerCase());
+  const porSku = codigos.every((c:string)=>/^[a-z0-9 ._/-]+$/.test(c));
+  const existentes = await banco.query(`select id,nome,codigo,estoque_variacoes from produtos where loja_id=$1
+    ${porSku ? 'and codigo is not null and lower(codigo)=any($2::text[])' : ''}`, porSku ? [lojaId,codigos] : [lojaId]);
+  const grades = new Map(existentes.map(p=>[p.id,Object.keys(p.estoque_variacoes)]));
   const porCodigo = new Map(existentes.filter((p) => p.codigo).map((p) => [String(p.codigo).toLowerCase(), p.id as string]));
-  const porNome = new Map(existentes.map((p) => [String(p.nome).toLowerCase(), p.id as string]));
+  const porNome = new Map<string, string | null>();
+  for (const produto of existentes) {
+    const nome = String(produto.nome).toLowerCase();
+    porNome.set(nome, porNome.has(nome) ? null : produto.id);
+  }
 
   const vistos = new Set<string>();
   const itens = lista!.map((bruto: any, indice: number) => {
     try {
       const p = lerProduto(bruto, false);
+      exigir(bruto.estoqueControlado === undefined || typeof bruto.estoqueControlado === 'boolean', 'Confira o controle de estoque.');
+      exigir(bruto.estoqueControlado === true || (bruto.estoque == null && !Object.keys(bruto.estoqueVariacoes ?? {}).length), 'Confirme o controle de estoque antes de importar quantidades.');
+      if (!p.codigo) exigir(porNome.get(String(p.nome).toLowerCase()) !== null, 'Mais de um produto com esse nome. Informe o código.');
       const chave = p.codigo ? `c:${String(p.codigo).toLowerCase()}` : `n:${String(p.nome).toLowerCase()}`;
       exigir(!vistos.has(chave), p.codigo ? `Código ${p.codigo} repetido na planilha.` : 'Produto repetido na planilha.');
       vistos.add(chave);
       const id = (p.codigo && porCodigo.get(String(p.codigo).toLowerCase())) || (!p.codigo ? porNome.get(String(p.nome).toLowerCase()) : undefined);
+      if (id) {
+        exigir(!p.estoque_controlado || grades.get(id)!.every(k=>Object.hasOwn(bruto.estoqueVariacoes ?? {},k)), 'Importe a quantidade de cada opção. Um saldo total ou incompleto apagaria a grade.');
+        exigir(!vistos.has('id:'+id), 'Duas linhas alterariam o mesmo produto. Confira nome e código.');
+        vistos.add('id:'+id);
+      }
       return { indice, p, id: id ?? null, acao: id ? ('ATUALIZAR' as const) : ('CRIAR' as const) };
     } catch (e) {
       return { indice, erro: e instanceof ErroHttp ? e.message : 'Linha inválida.', acao: 'ERRO' as const };
@@ -330,6 +359,8 @@ export async function importarProdutosDaLoja(banco: Banco, lojaId: string, corpo
 
   try {
     await banco.transacao(async (tx) => {
+      const alterados = itens.flatMap((i: any) => i.id && (i.p.estoque_controlado || lista![i.indice].variacoes !== undefined) ? [i.id] : []);
+      if (alterados.length) await protegerReservas(tx, lojaId, ...alterados);
       for (const i of itens as any[]) {
         if (i.acao === 'CRIAR') {
           await tx.query(
@@ -338,15 +369,29 @@ export async function importarProdutosDaLoja(banco: Banco, lojaId: string, corpo
             [lojaId, i.p.nome, i.p.descricao, i.p.preco_centavos, i.p.disponivel, i.p.variacoes, i.p.codigo, i.p.estoque_controlado, i.p.estoque, i.p.estoque_variacoes, i.p.peso_gramas, i.p.embalagem_altura_cm, i.p.embalagem_largura_cm, i.p.embalagem_comprimento_cm],
           );
         } else if (i.acao === 'ATUALIZAR') {
-          await tx.query(
-            `update produtos set nome=$3, descricao=$4, preco_centavos=$5, variacoes=$7, codigo=coalesce($8,codigo),
-               estoque_controlado=$9, estoque=$10, estoque_variacoes=$11,
-               peso_gramas=$12, embalagem_altura_cm=$13, embalagem_largura_cm=$14, embalagem_comprimento_cm=$15,
-               disponivel=case when pausado_por_estoque and (coalesce($10::int,0)>0 or exists(select 1 from jsonb_each_text($11::jsonb) j where j.value::int>0)) then true else $6 end,
-               pausado_por_estoque=case when coalesce($10::int,0)>0 or exists(select 1 from jsonb_each_text($11::jsonb) j where j.value::int>0) then false else pausado_por_estoque end,
-               atualizado_em=now() where id=$1 and loja_id=$2`,
-            [i.id, lojaId, i.p.nome, i.p.descricao, i.p.preco_centavos, i.p.disponivel, i.p.variacoes, i.p.codigo, i.p.estoque_controlado, i.p.estoque, i.p.estoque_variacoes, i.p.peso_gramas, i.p.embalagem_altura_cm, i.p.embalagem_largura_cm, i.p.embalagem_comprimento_cm],
+          // A planilha antiga mandava false, null e {} até quando não havia coluna de saldo.
+          // Somente uma reposição explícita pode substituir um inventário controlado.
+          const linha = lista![i.indice];
+          const repor = i.p.estoque_controlado === true;
+          const [alterado] = await tx.query(
+            `update produtos set nome=$3, descricao=coalesce($4,descricao), preco_centavos=$5,
+               variacoes=case when estoque_controlado and not $9 then variacoes else coalesce($7,variacoes) end,
+               codigo=coalesce($8,codigo), estoque_controlado=estoque_controlado or $9,
+               estoque=case when $9 then $10 else estoque end,
+               estoque_variacoes=case when $9 then $11::jsonb else estoque_variacoes end,
+               peso_gramas=coalesce($12,peso_gramas), embalagem_altura_cm=coalesce($13,embalagem_altura_cm),
+               embalagem_largura_cm=coalesce($14,embalagem_largura_cm), embalagem_comprimento_cm=coalesce($15,embalagem_comprimento_cm),
+               disponivel=case when estoque_controlado and not $9 then disponivel else coalesce($6,disponivel) end,
+               pausado_por_estoque=case when $9 then false else pausado_por_estoque end,
+               atualizado_em=now() where id=$1 and loja_id=$2
+               and (not $9 or $11::jsonb ?& array(select jsonb_object_keys(estoque_variacoes)))
+               returning id`,
+            [i.id, lojaId, i.p.nome, i.p.descricao || null, i.p.preco_centavos,
+              repor || linha.disponivel !== undefined ? i.p.disponivel : null, linha.variacoes?.length ? i.p.variacoes : null,
+              i.p.codigo, repor, i.p.estoque, i.p.estoque_variacoes, i.p.peso_gramas, i.p.embalagem_altura_cm,
+              i.p.embalagem_largura_cm, i.p.embalagem_comprimento_cm],
           );
+          if (!alterado) throw conflito('Este produto tem estoque por opção. Importe as quantidades por opção ou edite o produto individualmente.');
         }
       }
     });
@@ -377,6 +422,19 @@ export async function criarProdutoNaLoja(banco: Banco, lojaId: string, corpo: un
   }
 }
 
+// Mesma ordem de trava da reserva. Substituir o saldo absoluto enquanto uma
+// unidade está retida permitiria revendê-la e depois devolvê-la em dobro.
+async function protegerReservas(tx: Banco, lojaId: string, ...ids: string[]) {
+  const bloqueados = await tx.query('select id from produtos where id=any($1::uuid[]) and loja_id=$2 order by id for update', [ids, lojaId]);
+  if (bloqueados.length !== new Set(ids).size) throw naoEncontrado('Produto não encontrado.');
+  const [r] = await tx.query('select 1 from reservas where produto_id=any($1::uuid[]) and ativa limit 1', [ids]);
+  if (r) throw conflito('Há peças reservadas para experimentar. Conclua as reservas antes de alterar o estoque, as opções ou remover este produto.');
+  const [pedido] = await tx.query(`select 1 from pedidos p where p.loja_id=$1 and not p.teste
+    and p.status not in ('CANCELADO','RECUSADO','PAGAMENTO_RECUSADO','ENTREGUE')
+    and exists(select 1 from jsonb_array_elements(p.itens) item where item->>'produtoId'=any($2::text[])) limit 1`,[lojaId,ids]);
+  if (pedido) throw conflito('Há unidades comprometidas em pedido aberto. Finalize o pedido antes de substituir o saldo ou a grade.');
+}
+
 export async function atualizarProduto(banco: Banco, usuarioId: string, produtoId: string, corpo: unknown) {
   const loja = await lojaDoUsuario(banco, usuarioId);
   return atualizarProdutoNaLoja(banco, loja.id, produtoId, corpo);
@@ -390,21 +448,28 @@ export async function atualizarProdutoNaLoja(banco: Banco, lojaId: string, produ
   const sets = colunas.map((c, i) => `${c} = $${i + 3}`).join(', ');
   let atual: Linha | undefined;
   try {
-    [atual] = await banco.query(`update produtos set ${sets}, atualizado_em = now() where id = $1 and loja_id = $2 returning *`, [
-      produtoId,
-      lojaId,
-      ...colunas.map((c) => p[c]),
-    ]);
+    atual = await banco.transacao(async (tx) => {
+      if (colunas.some(c => c === 'variacoes' || c.startsWith('estoque'))) await protegerReservas(tx, lojaId, produtoId);
+      const [alterado] = await tx.query(`update produtos set ${sets}, atualizado_em = now() where id = $1 and loja_id = $2 returning *`, [
+        produtoId, lojaId, ...colunas.map((c) => p[c]),
+      ]);
+      if (!alterado) throw naoEncontrado('Produto não encontrado.');
+      const quantidades = Object.values(alterado.estoque_variacoes ?? {});
+      const comSaldo = !alterado.estoque_controlado ||
+        (quantidades.length ? quantidades.some(q=>Number(q)>0) : Number(alterado.estoque)>0);
+      // A decisão manual de ocultar a peça continua valendo na devolução.
+      // A reativação por reposição precisa ocorrer antes de soltar a trava.
+      const ocultar = p.disponivel === false && p.estoque_controlado === undefined;
+      if (alterado.pausado_por_estoque && (comSaldo || ocultar)) {
+        const [ajustado] = await tx.query('update produtos set disponivel=$2,pausado_por_estoque=false where id=$1 returning *',[alterado.id,!ocultar]);
+        return ajustado;
+      }
+      if (!comSaldo && alterado.disponivel) throw conflito('Reponha o estoque antes de ativar o produto.');
+      return alterado;
+    });
   } catch (e) {
     if (codigoRepetido(e)) throw conflito('Já existe um produto com este código.');
     throw e;
-  }
-  if (!atual) throw naoEncontrado('Produto não encontrado.');
-  const stockMap = atual.estoque_variacoes && typeof atual.estoque_variacoes === 'object' ? atual.estoque_variacoes : {};
-  const temEstoque = atual.estoque_controlado && (Object.keys(stockMap).length ? Object.values(stockMap).some((q:any)=>Number(q)>0) : Number(atual.estoque)>0);
-  if (temEstoque && atual.pausado_por_estoque) {
-    const [reativado] = await banco.query('update produtos set disponivel=true,pausado_por_estoque=false where id=$1 returning *',[atual.id]);
-    atual = reativado;
   }
   return meuProdutoDTO(atual);
 }
@@ -416,7 +481,10 @@ export async function removerProduto(banco: Banco, usuarioId: string, produtoId:
 
 export async function removerProdutoDaLoja(banco: Banco, lojaId: string, produtoId: string) {
   if (!ehUuid(produtoId)) throw naoEncontrado('Produto não encontrado.');
-  const r = await banco.query('delete from produtos where id = $1 and loja_id = $2 returning id, foto_id', [produtoId, lojaId]);
+  const r = await banco.transacao(async (tx) => {
+    await protegerReservas(tx, lojaId, produtoId);
+    return tx.query('delete from produtos where id = $1 and loja_id = $2 returning id, foto_id', [produtoId, lojaId]);
+  });
   if (!r.length) throw naoEncontrado('Produto não encontrado.');
   // A foto do produto apagado não é usada em mais nada.
   if (r[0].foto_id) await banco.query('delete from imagens where id = $1', [r[0].foto_id]);

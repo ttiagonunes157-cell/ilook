@@ -2,7 +2,20 @@ import { sign } from 'node:crypto';
 import { ErroMercadoPago } from './cliente';
 
 export type TipoChavePixPayout = 'EMAIL' | 'PHONE' | 'CPF' | 'CNPJ' | 'PIX_CODE';
-export type EstadoTransacaoPayout = { id: string; payoutId: string; status: string; detalhe: string };
+export type EstadoTransacaoPayout = {
+  id: string; payoutId: string; status: string; detalhe: string;
+  referencia: string; moeda: string; valorCentavos: number;
+};
+
+// A confirmação precisa identificar a mesma transferência, inclusive em caso de falha.
+export function conferirPayout(r: EstadoTransacaoPayout, lote: string, transacao: string, referencia: string, valor: number) {
+  if (r.id !== transacao || r.payoutId !== lote || r.referencia !== referencia ||
+      r.moeda !== 'BRL' || !Number.isSafeInteger(valor) || valor < 100 || r.valorCentavos !== valor) {
+    throw new Error('Dados divergentes na conciliação do Pix. Mantido para conferência.');
+  }
+  // processed/approved confirma processamento, success/in_progress ainda aguarda crédito.
+  return r.status === 'success' && r.detalhe === 'accredited';
+}
 
 type Buscador = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
   ok: boolean;
@@ -17,7 +30,7 @@ export class ClientePayoutsHttp {
     private ambiente: 'development' | 'test' | 'production',
     private privateKey: string,
     private webhookUrl: string,
-    private buscar: Buscador = (url, init) => fetch(url, init),
+    private buscar: Buscador = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(15000) }),
     private base = 'https://api.mercadopago.com',
   ) {}
 
@@ -83,9 +96,13 @@ export class ClientePayoutsHttp {
       'GET',
       `/v1/payouts/${encodeURIComponent(payoutId)}/transactions/${encodeURIComponent(transacaoId)}`,
     );
+    const partes = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(d?.amount?.value ?? ''));
     return {
-      id: String(d.id ?? transacaoId),
-      payoutId: String(d.payout?.id ?? payoutId),
+      id: String(d.id ?? ''),
+      payoutId: String(d.payout?.id ?? d.payout_id ?? payoutId),
+      referencia: String(d.external_reference ?? ''),
+      moeda: String(d.amount?.currency ?? ''),
+      valorCentavos: partes ? Number(partes[1]) * 100 + Number((partes[2] ?? '').padEnd(2,'0')) : NaN,
       status: String(d.status ?? 'unknown'),
       detalhe: String(d.status_detail ?? ''),
     };

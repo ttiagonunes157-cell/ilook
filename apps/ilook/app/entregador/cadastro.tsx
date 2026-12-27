@@ -19,6 +19,8 @@ import {
   type TipoVeiculo,
 } from '@ilook/shared';
 import { cores, fonte, marca, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErroApi, mensagemDeErro } from '../../src/api';
 import { BarraProgresso, Surgir, Tocavel } from '../../src/animacao';
 import { Botao } from '../../src/componentes/Botao';
@@ -121,8 +123,8 @@ export default function CadastroEntregador() {
                       escala={0.96}
                       estilo={[estilos.veiculo, ativo && estilos.ativo]}
                     >
-                      <Ionicons name={ICONE[v]} size={28} color={ativo ? cores.azul : cores.textoSuave} />
-                      <Text style={[estilos.veiculoTexto, ativo && { color: cores.azulEscuro }]}>{ROTULO_VEICULO[v]}</Text>
+                      <Ionicons name={ICONE[v]} size={28} color={ativo ? cores.branco : cores.textoSuave} />
+                      <Text style={[estilos.veiculoTexto, ativo && { color: cores.branco }]}>{ROTULO_VEICULO[v]}</Text>
                     </Tocavel>
                   );
                 })}
@@ -187,22 +189,22 @@ export default function CadastroEntregador() {
         </Surgir>
         {!!erroGeral && <Text style={[estilos.erro, { marginTop: 12 }]}>{erroGeral}</Text>}
       </ScrollView>
-      <View style={estilos.rodape}>
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={estilos.rodape}>
         {etapa > 0 && <Botao titulo="Voltar" variante="secundario" aoTocar={() => setEtapa(etapa - 1)} estilo={{ flex: 1 }} />}
         <Botao titulo={naRevisao ? 'Enviar cadastro' : 'Continuar'} aoTocar={avancar} carregando={enviando} desativado={naRevisao && !podeEnviar} estilo={{ flex: 2 }} />
-      </View>
+      </SafeAreaView>
       <ModalDocumento id={documento} aoFechar={() => setDocumento(null)} />
     </View>
   );
 }
 
 const estilos = StyleSheet.create({
-  progresso: { padding: 16, paddingBottom: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: cores.borda },
+  progresso: { ...vidro.topo, padding: 16, paddingBottom: 12, gap: 8 },
   etapaTexto: { fontWeight: '700', color: cores.azulEscuro },
   titulo: { fontSize: fonte.titulo, fontWeight: '800', color: cores.azulEscuro, marginBottom: 6 },
   sub: { color: cores.textoSuave, marginBottom: 14, lineHeight: 20 },
-  veiculo: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 14, borderRadius: raio.md, borderWidth: 1.5, borderColor: cores.borda },
-  ativo: { borderColor: cores.azul, backgroundColor: cores.azulClaro },
+  veiculo: { ...vidro.claro, flex: 1, alignItems: 'center', gap: 6, paddingVertical: 14, borderRadius: raio.md },
+  ativo: vidro.escuro,
   veiculoTexto: { fontWeight: '700', color: cores.texto },
   info: { backgroundColor: cores.azulClaro, borderRadius: raio.md, padding: 12, marginBottom: 14 },
   infoTexto: { color: cores.azulEscuro, lineHeight: 20 },
@@ -211,5 +213,5 @@ const estilos = StyleSheet.create({
   aceite: { color: cores.texto, fontSize: fonte.normal, lineHeight: 21 },
   nota: { color: cores.textoSuave, fontSize: fonte.pequena + 1, marginTop: 10, lineHeight: 18 },
   erro: { color: cores.erro },
-  rodape: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: cores.borda },
+  rodape: { ...vidro.rodape, flexDirection: 'row', gap: 10, padding: 16 },
 });

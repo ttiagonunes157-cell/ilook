@@ -1,14 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { ErrorBoundaryProps } from 'expo-router';
 import { Stack } from 'expo-router';
+import { FundoCabecalho, vidro } from '../src/componentes/Vidro';
 import { StatusBar } from 'expo-status-bar';
 import { cores } from '@ilook/ui';
 import { LogoMarca } from '../src/componentes/LogoMarca';
 import { SessaoProvider } from '../src/estado/sessao';
+import { RecursosProvider } from '../src/recursos';
 import { CarrinhoProvider } from '../src/estado/carrinho';
 import { AlertaPedidosProvider } from '../src/estado/alertaPedidos';
 import { LocalizacaoProvider } from '../src/estado/localizacao';
 import '../src/entregador/localizacao';
+
+// Uma rota web carregada sob demanda pode perder o módulo ao ficar offline.
+// Não exponha detalhes internos do erro nem reenvie operações ao tentar de novo.
+export function ErrorBoundary({error,retry}:ErrorBoundaryProps) {
+  const modulo = Platform.OS === 'web' && (error.name === 'AsyncRequireError' || /loading module|dynamic import|fetch dynamically imported/i.test(error.message));
+  const [offline,definirOffline]=useState(false);
+  function tentar(){
+    if(!modulo){void retry();return;}
+    if(globalThis.navigator?.onLine===false){definirOffline(true);return;}
+    globalThis.location.reload();
+  }
+  return <View style={{flex:1,justifyContent:'center',padding:28,gap:18,backgroundColor:cores.branco}}>
+    <LogoMarca />
+    <Text accessibilityRole="header" style={{fontSize:22,fontWeight:'800',color:cores.azul}}>Não foi possível abrir esta tela</Text>
+    <Text accessibilityLiveRegion="polite" style={{fontSize:16,lineHeight:24,color:cores.azul}}>
+      {offline?'Você ainda está sem internet. Reconecte e tente de novo.':modulo?'Confira a conexão e recarregue a página.':'Tente abrir a tela novamente. Se já enviou um pedido, confira o histórico antes de repetir.'}
+    </Text>
+    <Pressable accessibilityRole="button" onPress={tentar} style={[vidro.escuro,{padding:16,borderRadius:26}]}>
+      <Text style={{textAlign:'center',color:cores.branco,fontWeight:'700'}}>Tentar novamente</Text>
+    </Pressable>
+  </View>;
+}
 
 export default function Layout() {
   const [splash, setSplash] = useState(true);
@@ -19,13 +44,15 @@ export default function Layout() {
   }, [opacidade]);
   return (
     <SessaoProvider>
+      <RecursosProvider>
       <LocalizacaoProvider>
       <CarrinhoProvider>
         <AlertaPedidosProvider>
           <StatusBar style="dark" />
           <Stack
             screenOptions={{
-              headerStyle: { backgroundColor: cores.branco },
+              headerBackground: FundoCabecalho,
+              headerShadowVisible: false,
               headerTintColor: cores.azul,
               headerTitleStyle: { fontWeight: '800', color: cores.azul },
               contentStyle: { backgroundColor: cores.fundoSecundario },
@@ -41,6 +68,14 @@ export default function Layout() {
             <Stack.Screen name="pedido/[id]" options={{ title: 'Acompanhar pedido', animation: 'fade_from_bottom' }} />
             <Stack.Screen name="notificacoes" options={{ title: 'Notificações' }} />
             <Stack.Screen name="localizacao" options={{ title: 'Sua localização' }} />
+            <Stack.Screen name="reservas" options={{ title: 'Minhas reservas' }} />
+            <Stack.Screen name="reservar" options={{ title: 'Reserve e experimente' }} />
+            <Stack.Screen name="lojista/reservas" options={{ title: 'Reservas da loja' }} />
+            <Stack.Screen name="busca-foto" options={{ title: 'Encontre pela foto' }} />
+            <Stack.Screen name="lojista/feed" options={{ title: 'Vídeos da loja' }} />
+            <Stack.Screen name="admin-feed" options={{ title: 'Moderação do Feed' }} />
+            <Stack.Screen name="rewards" options={{ title: 'iLook Rewards' }} />
+            <Stack.Screen name="admin-rewards" options={{ title: 'Gerenciar Rewards' }} />
             <Stack.Screen name="pagamentos" options={{ title: 'Formas de pagamento' }} />
             <Stack.Screen name="sobre" options={{ title: 'Sobre o iLook' }} />
             <Stack.Screen name="suporte" options={{ title: 'Ajuda e suporte' }} />
@@ -69,6 +104,7 @@ export default function Layout() {
         </AlertaPedidosProvider>
       </CarrinhoProvider>
       </LocalizacaoProvider>
+      </RecursosProvider>
     </SessaoProvider>
   );
 }

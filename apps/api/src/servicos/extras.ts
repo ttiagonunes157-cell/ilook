@@ -1,8 +1,9 @@
 import type { Banco, Linha } from '../banco';
 import { cifrar, decifrar } from '../cofre';
 import { conflito, exigir, naoEncontrado, proibido } from '../erros';
-import { ehUuid } from './lojas';
+import { ehUuid, lojaDoColaborador } from './lojas';
 import { lojaPublicaDTO } from './formatos';
+import { reverterRewards, validarBeneficio } from './rewards';
 
 export async function lojasFavoritas(banco: Banco, usuarioId: string) {
   const linhas = await banco.query(`select l.* from favoritos f join lojas l on l.id=f.loja_id where f.usuario_id=$1 and l.situacao='APROVADA' order by f.criado_em desc`, [usuarioId]);
@@ -114,9 +115,11 @@ export async function criarSolicitacao(banco: Banco, usuarioId: string, pedidoId
   exigir(p.status === 'ENTREGUE', 'Trocas e devoluções podem ser solicitadas depois da entrega.');
   const [janela] = await banco.query(`select entregue_em from pedidos where id=$1`, [pedidoId]);
   exigir(janela.entregue_em && Date.now() - new Date(janela.entregue_em).getTime() < 7 * 86400000, 'O prazo para abrir uma solicitação pelo app é de 7 dias após a entrega.');
-  const [aberta] = await banco.query(`select id from solicitacoes_pos_venda where pedido_id=$1 and status in ('ABERTA','APROVADA')`, [pedidoId]);
-  if (aberta) throw conflito('Já existe uma solicitação aberta para este pedido.');
-  const [r] = await banco.query(`insert into solicitacoes_pos_venda (pedido_id,cliente_id,loja_id,tipo,motivo) values ($1,$2,$3,$4,$5) returning *`, [pedidoId, usuarioId, p.loja_id, corpo.tipo, motivo]);
+  // O índice parcial arbitra solicitações simultâneas sem uma janela entre consulta e inserção.
+  const [r] = await banco.query(`insert into solicitacoes_pos_venda (pedido_id,cliente_id,loja_id,tipo,motivo)
+    values ($1,$2,$3,$4,$5) on conflict (pedido_id) where status in ('ABERTA','APROVADA') do nothing returning *`,
+    [pedidoId, usuarioId, p.loja_id, corpo.tipo, motivo]);
+  if (!r) throw conflito('Já existe uma solicitação aberta para este pedido.');
   return { id: r.id, pedidoId, tipo: r.tipo, motivo, status: r.status, criadoEm: r.criado_em };
 }
 
@@ -128,10 +131,13 @@ export async function solicitacoesLoja(banco: Banco, lojaId: string) {
 export async function responderSolicitacao(banco: Banco, lojaId: string, id: string, status: unknown, resposta: unknown) {
   exigir(ehUuid(id) && ['APROVADA','REJEITADA','CONCLUIDA'].includes(String(status)), 'Resposta inválida.');
   const texto = typeof resposta === 'string' ? resposta.trim().slice(0, 1000) : '';
-  const [r] = await banco.query(`update solicitacoes_pos_venda set status=$3,resposta_loja=$4,atualizado_em=now() where id=$1 and loja_id=$2 and status in ('ABERTA','APROVADA') returning *`, [id, lojaId, status, texto || null]);
-  if (!r) throw naoEncontrado('Solicitação não encontrada ou já encerrada.');
-  // Uma aprovação jamais executa estorno automático; a loja combina a solução e aplica o reembolso pelo fluxo financeiro autorizado.
-  return r;
+  return banco.transacao(async tx => {
+    const [r] = await tx.query(`update solicitacoes_pos_venda set status=$3,resposta_loja=$4,atualizado_em=now() where id=$1 and loja_id=$2 and status in ('ABERTA','APROVADA') returning *`, [id, lojaId, status, texto || null]);
+    if (!r) throw naoEncontrado('Solicitação não encontrada ou já encerrada.');
+    // Só pontos. O reembolso segue o fluxo financeiro autorizado.
+    if (r.tipo === 'DEVOLUCAO' && r.status === 'CONCLUIDA') await reverterRewards(tx, r.pedido_id, 'Devolução concluída');
+    return r;
+  });
 }
 
 export async function criarCupom(banco: Banco, lojaId: string, corpo: any) {
@@ -169,18 +175,19 @@ export async function ativarCupom(banco: Banco, lojaId: string, id: string, ativ
 
 export async function cuponsPublicos(banco: Banco, lojaId: string) {
   return banco.query(`select codigo,tipo,valor,minimo_centavos as "minimoCentavos",termina_em as "terminaEm" from cupons
-    where ativo and (loja_id=$1 or loja_id is null) and (inicia_em is null or inicia_em<=now()) and (termina_em is null or termina_em>now())
+    where ativo and rewards_nivel is null and (loja_id=$1 or loja_id is null) and (inicia_em is null or inicia_em<=now()) and (termina_em is null or termina_em>now())
       and (limite_usos is null or (select count(*) from usos_cupom u where u.cupom_id=cupons.id)<limite_usos)
     order by loja_id nulls last,criado_em desc`, [lojaId]);
 }
 
-export async function validarCupom(banco: Banco, lojaId: string, clienteId: string, codigoBruto: unknown, subtotal: unknown) {
+export async function validarCupom(banco: Banco, lojaId: string, clienteId: string, codigoBruto: unknown, subtotal: unknown, rewards = false) {
   const codigo = typeof codigoBruto === 'string' ? codigoBruto.trim().toUpperCase() : '';
   exigir(/^[A-Z0-9_-]{3,24}$/.test(codigo), 'Digite um código de cupom válido.');
   exigir(Number.isInteger(subtotal) && Number(subtotal) > 0, 'Carrinho inválido.');
   const [c] = await banco.query(`select * from cupons where upper(codigo)=$1 and ativo and (loja_id=$2 or loja_id is null)
     and (inicia_em is null or inicia_em<=now()) and (termina_em is null or termina_em>now()) order by (loja_id is null),criado_em desc limit 1`, [codigo, lojaId]);
   if (!c) throw naoEncontrado('Cupom inválido ou fora do prazo.');
+  await validarBeneficio(banco, c, clienteId, rewards);
   if (Number(subtotal) < Number(c.minimo_centavos)) throw conflito('O valor mínimo deste cupom ainda não foi atingido.');
   const [usos] = await banco.query('select count(*)::int as n from usos_cupom where cupom_id=$1', [c.id]);
   const [usoCliente] = await banco.query('select count(*)::int as n from usos_cupom where cupom_id=$1 and cliente_id=$2', [c.id, clienteId]);
@@ -194,8 +201,8 @@ export async function validarCupom(banco: Banco, lojaId: string, clienteId: stri
 export async function lojaComPermissao(banco: Banco, usuarioId: string, permitidas: string[]) {
   const [loja] = await banco.query('select * from lojas where dono_id=$1', [usuarioId]);
   if (loja) return loja;
-  const [membro] = await banco.query(`select l.*,m.permissao as acesso_permissao,m.usuario_id as acesso_usuario_id from loja_membros m join lojas l on l.id=m.loja_id where m.usuario_id=$1 and m.permissao=any($2::text[])`, [usuarioId, permitidas]);
-  if (!membro) throw proibido('Sua conta não tem permissão para esta área da loja.');
+  const membro = await lojaDoColaborador(banco,usuarioId);
+  if (!membro || !permitidas.includes(membro.acesso_permissao)) throw proibido('Sua conta não tem permissão para esta área da loja.');
   return membro;
 }
 
@@ -256,11 +263,11 @@ export async function relatorioLoja(banco: Banco, lojaId: string, inicio?: strin
   const args = [lojaId, de, ate];
   const [totais] = await banco.query(`select count(*)::int as pedidos, coalesce(sum(subtotal_centavos-desconto_centavos),0)::bigint as produtos_centavos,
     coalesce(sum(desconto_centavos),0)::bigint as descontos_centavos, coalesce(sum(taxa_entrega_centavos),0)::bigint as entregas_centavos, coalesce(sum(total_centavos),0)::bigint as total_centavos
-    from pedidos where loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')`, args);
+    from pedidos where not teste and loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')`, args);
   const dias = await banco.query(`select to_char(entregue_em at time zone 'America/Sao_Paulo','YYYY-MM-DD') as dia,count(*)::int as pedidos,
-    sum(total_centavos)::bigint as total_centavos from pedidos where loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')
+    sum(total_centavos)::bigint as total_centavos from pedidos where not teste and loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')
     group by 1 order by 1`, args);
-  const ps = await banco.query(`select itens,subtotal_centavos,desconto_centavos from pedidos where loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')`, args);
+  const ps = await banco.query(`select itens,subtotal_centavos,desconto_centavos from pedidos where not teste and loja_id=$1 and status='ENTREGUE' and entregue_em >= $2::date and entregue_em < ($3::date + interval '1 day')`, args);
   const produtos = new Map<string,{ nome:string; quantidade:number; vendasCentavos:number }>();
   for (const p of ps) {
     const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
@@ -284,7 +291,7 @@ export async function resumoAdmin(banco: Banco) {
   const [lojas] = await banco.query(`select count(*) filter (where situacao='EM_ANALISE')::int as lojas_em_analise, count(*) filter (where situacao='APROVADA')::int as lojas_ativas from lojas`);
   const [pedidos] = await banco.query(`select count(*) filter (where criado_em >= current_date)::int as pedidos_hoje,
     coalesce(sum(total_centavos) filter (where status='ENTREGUE' and entregue_em >= current_date),0)::bigint as vendas_hoje,
-    count(*) filter (where status='PROBLEMA_NA_ENTREGA')::int as pedidos_com_problema from pedidos`);
+    count(*) filter (where status='PROBLEMA_NA_ENTREGA')::int as pedidos_com_problema from pedidos where not teste`);
   const [financeiro] = await banco.query(`select count(*) filter (where status='A_PAGAR')::int as repasses_pendentes,
     coalesce(sum(valor_centavos) filter (where status='A_PAGAR'),0)::bigint as repasses_centavos from repasses`);
   const [suporte] = await banco.query(`select count(*)::int as pos_venda_abertas from solicitacoes_pos_venda where status='ABERTA'`);

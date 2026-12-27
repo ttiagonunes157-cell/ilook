@@ -13,13 +13,14 @@ export interface Banco {
   fechar(): Promise<void>;
 }
 
-export type OpcoesTls = { certificado?: string; semConferirCertificado?: boolean };
+export type OpcoesTls = { certificado?: string; semConferirCertificado?: boolean; obrigatorio?: boolean };
 
 /**
  * Conexão com TLS que CONFERE o certificado do servidor do banco (sem isso, alguém no caminho
  * poderia se passar pelo banco e ler tudo). Só no próprio computador (localhost) vai sem TLS.
  */
 export function opcoesSsl(url: string, tls: OpcoesTls = {}) {
+  if (tls.obrigatorio) return { rejectUnauthorized: true, ...(tls.certificado ? { ca: tls.certificado } : {}) };
   if (/@(localhost|127\.0\.0\.1)(:\d+)?\//.test(url) || /sslmode=disable/.test(url)) return undefined;
   if (tls.semConferirCertificado) return { rejectUnauthorized: false };
   return { rejectUnauthorized: true, ...(tls.certificado ? { ca: tls.certificado } : {}) };
@@ -95,11 +96,12 @@ export async function conectarPGlite(pasta?: string): Promise<Banco> {
 
 /** Banco de acordo com a configuração: PostgreSQL (DATABASE_URL) ou o embutido do computador. */
 export async function conectarBanco(config: {
+  ambiente?: string;
   databaseUrl: string;
   pastaDadosLocais: string;
   bancoCertificado: string;
   bancoSemConferirCertificado: boolean;
 }): Promise<Banco> {
   if (!config.databaseUrl) return conectarPGlite(config.pastaDadosLocais);
-  return conectarPostgres(config.databaseUrl, { certificado: config.bancoCertificado || undefined, semConferirCertificado: config.bancoSemConferirCertificado });
+  return conectarPostgres(config.databaseUrl, { certificado: config.bancoCertificado || undefined, semConferirCertificado: config.bancoSemConferirCertificado, obrigatorio: config.ambiente === 'production' });
 }

@@ -241,3 +241,121 @@ test('conferência pedida pelo lojista ao voltar do checkout', async (t) => {
   assert.equal(depois.json.status, 'ATIVA');
   assert.equal((await chamar('POST', '/minha-loja/assinatura/conferir', undefined, {})).status, 401, 'só o lojista logado');
 });
+
+test('mensalidade parcial ou contraditória exige comprovação independente do pagamento', async t => {
+  const api = await subirApi();
+  t.after(api.fechar);
+  const { chamar, banco, mp } = api;
+  const { tokenLoja, lojaId } = await lojaAprovada(api);
+  await chamar('POST','/minha-loja/assinatura',tokenLoja,{});
+  const [a] = await banco.query('select mp_assinatura_id from assinaturas_loja where loja_id=$1',[lojaId]);
+  const { faturaId } = mp.autorizarAssinatura(a.mp_assinatura_id,'approved');
+  const original = await mp.obterFaturaAssinatura(faturaId);
+  const estado = async () => (await chamar('GET','/minha-loja/assinatura',tokenLoja)).json.status;
+  let n = 9820;
+  for (const parcial of [
+    { valorCentavos:null }, { moeda:null }, { moeda:'USD' },
+    { resumido:'approved', pagamentoStatus:'rejected' },
+    { resumido:'rejected', pagamentoStatus:'approved' },
+    { resumido:'approved', pagamentoStatus:'pending' },
+    { status:'cancelled' }, { pagamentoStatus:null, pagamentoId:null },
+    { id:'outro' },
+  ]) {
+    mp.obterFaturaAssinatura = async () => ({ ...original, ...parcial });
+    assert.equal((await avisar(api,'subscription_authorized_payment',faturaId,{id:n++})).status,200);
+    assert.equal(await estado(),'PENDENTE',JSON.stringify(parcial));
+  }
+  // Consulta do pagamento vinculado à fatura completa apenas campos ausentes.
+  mp.obterFaturaAssinatura = async () => ({ ...original, moeda:null, valorCentavos:null });
+  const pagamento = { id:original.pagamentoId!, tipo:'payment' as const, status:'approved', statusOriginal:'approved/accredited',
+    valorCentavos:7990, moeda:'BRL', referencia:lojaId };
+  mp.obterCobranca = async () => ({...pagamento,id:'outro'});
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:n++});
+  assert.equal(await estado(),'PENDENTE');
+  mp.obterCobranca = async (tipo,id) => {
+    assert.equal(tipo,'payment');
+    assert.equal(id,original.pagamentoId);
+    return pagamento;
+  };
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:n++});
+  assert.equal(await estado(),'ATIVA');
+});
+
+test('mensalidade ativa respeita pausa, cancelamento e tolerância mesmo com avisos repetidos', async t => {
+  const api = await subirApi();
+  t.after(api.fechar);
+  const { chamar, banco, mp } = api;
+  const { tokenLoja, lojaId } = await lojaAprovada(api);
+  await chamar('POST','/minha-loja/assinatura',tokenLoja,{});
+  const [{mp_assinatura_id:id}] = await banco.query('select mp_assinatura_id from assinaturas_loja where loja_id=$1',[lojaId]);
+  const estados = async (esperado:string) => {
+    const [linha] = await banco.query(`select l.assinatura_status, l.aberta, a.status from lojas l
+      join assinaturas_loja a on a.loja_id=l.id where a.mp_assinatura_id=$1`,[id]);
+    assert.equal(linha.status,esperado);
+    assert.equal(linha.assinatura_status,esperado);
+    if (['SUSPENSA','CANCELADA'].includes(esperado)) assert.equal(linha.aberta,false);
+  };
+  const {faturaId} = mp.autorizarAssinatura(id,'approved');
+  // Resposta legítima da referência oficial (status da fatura distinto do pagamento).
+  const obter = mp.obterFaturaAssinatura.bind(mp);
+  mp.obterFaturaAssinatura = async i => ({ ...await obter(i), status:'scheduled', resumido:'pending' });
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:9900});
+  await estados('ATIVA');
+  await chamar('PATCH','/minha-loja',tokenLoja,{aberta:true});
+  await mp.alterarStatusAssinatura(id,'paused');
+  await avisar(api,'subscription_preapproval',id,{id:9901});
+  await estados('SUSPENSA');
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:9902});
+  await envelhecer(api,lojaId);
+  await conferirAssinaturasPendentes(api);
+  await estados('SUSPENSA');
+  await mp.alterarStatusAssinatura(id,'authorized');
+  await avisar(api,'subscription_preapproval',id,{id:9903});
+  await estados('AGUARDANDO_PAGAMENTO');
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:9904});
+  await estados('ATIVA');
+  mp.obterFaturaAssinatura = obter;
+  const recusada = mp.autorizarAssinatura(id,'rejected');
+  await avisar(api,'subscription_authorized_payment',recusada.faturaId,{id:9905});
+  await avisar(api,'subscription_preapproval',id,{id:9906});
+  await avisar(api,'subscription_authorized_payment',faturaId,{id:9907});
+  await estados('EM_TOLERANCIA');
+  const nova = mp.autorizarAssinatura(id,'approved');
+  await avisar(api,'subscription_authorized_payment',nova.faturaId,{id:9908});
+  await estados('ATIVA');
+  await mp.alterarStatusAssinatura(id,'cancelled');
+  await avisar(api,'subscription_preapproval',id,{id:9909});
+  await avisar(api,'subscription_authorized_payment',nova.faturaId,{id:9910});
+  await estados('CANCELADA');
+});
+
+test('solicitações simultâneas criam um link e uma autorização incerta impede substituição', async t => {
+  const api = await subirApi();
+  t.after(api.fechar);
+  const { chamar, banco, mp } = api;
+  const { tokenLoja, lojaId } = await lojaAprovada(api);
+  const iniciar = () => chamar('POST','/minha-loja/assinatura',tokenLoja,{});
+  let criacoes = 0;
+  const criar = mp.criarAssinatura.bind(mp);
+  mp.criarAssinatura = async dados => { criacoes++; return criar(dados); };
+  const pedidos = await Promise.all([iniciar(),iniciar(),iniciar()]);
+  assert.equal(criacoes,1);
+  for (const p of pedidos) {
+    assert.equal(p.status,200);
+    assert.equal(p.json.checkoutUrl,pedidos[0].json.checkoutUrl);
+  }
+  const [{mp_assinatura_id:id}] = await banco.query('select mp_assinatura_id from assinaturas_loja where loja_id=$1',[lojaId]);
+  const alterar = mp.alterarStatusAssinatura.bind(mp);
+  await alterar(id,'paused');
+  await avisar(api,'subscription_preapproval',id,{id:9921});
+  mp.alterarStatusAssinatura = async () => { throw new Error('timeout simulado'); };
+  assert.equal((await iniciar()).status,502);
+  assert.equal(criacoes,1);
+  assert.equal((await chamar('GET','/minha-loja/assinatura',tokenLoja)).json.status,'SUSPENSA');
+  // O provedor cancelou, embora a resposta tenha se perdido.
+  mp.alterarStatusAssinatura = async (i,status) => { await alterar(i,status); throw new Error('timeout após execução'); };
+  assert.equal((await iniciar()).status,200);
+  assert.equal(criacoes,2);
+  const linhas = await banco.query('select status from assinaturas_loja where loja_id=$1 order by criado_em',[lojaId]);
+  assert.deepEqual(linhas.map(l=>l.status),['CANCELADA','PENDENTE']);
+});

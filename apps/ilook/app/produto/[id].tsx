@@ -4,6 +4,8 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { buscarCEP, formatarReais, mascararCEP, somenteDigitos } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { alternarFavorito, cotarFreteNacional, mensagemDeErro, meusFavoritos, obterProduto } from '../../src/api';
 import type { CotacaoFreteNacional, ItemCarrinho } from '../../src/api/tipos';
 import { ErroCarregar } from '../../src/componentes/Carregando';
@@ -17,12 +19,15 @@ import { Quantidade } from '../../src/componentes/Quantidade';
 import { useCarrinho } from '../../src/estado/carrinho';
 import { useSessao } from '../../src/estado/sessao';
 import { useLocalizacao } from '../../src/estado/localizacao';
+import { useRecursos } from '../../src/recursos';
+import { BotaoReserva } from '../../src/reservas/BotaoReserva';
 
 export default function TelaProduto() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const carrinho = useCarrinho();
   const { usuario } = useSessao();
   const { preferencia } = useLocalizacao();
+  const { feed } = useRecursos();
   const [favorito, setFavorito] = useState(false);
   const [erroFavorito, setErroFavorito] = useState('');
   const [quantidade, setQuantidade] = useState(1);
@@ -50,8 +55,10 @@ export default function TelaProduto() {
   const abertaAgora = loja.abertaAgora ?? loja.aberta;
   const atendeCidade = !preferencia || !loja.municipioIbge || loja.municipioIbge === preferencia.municipio.codigo;
   const mapaEstoque = produto.estoqueVariacoes ?? {};
-  const estoqueOpcao = variacao && Object.prototype.hasOwnProperty.call(mapaEstoque, variacao) ? Number(mapaEstoque[variacao]) : produto.estoque;
-  const opcaoSemEstoque = !!(produto.estoqueControlado && variacao && Number(estoqueOpcao) < quantidade);
+  const estoqueOpcao = variacao && Object.prototype.hasOwnProperty.call(mapaEstoque, variacao)
+    ? Number(mapaEstoque[variacao])
+    : !variacao && Object.keys(mapaEstoque).length ? undefined : produto.estoque;
+  const opcaoSemEstoque = !!(produto.estoqueControlado && estoqueOpcao != null && Number(estoqueOpcao) < quantidade);
   const podePedir = produto.disponivel && abertaAgora && !opcaoSemEstoque && (atendeCidade || !!loja.entregaNacionalDisponivel);
 
   async function consultarFrete() {
@@ -127,15 +134,19 @@ export default function TelaProduto() {
           {faltaVariacao && <Text style={estilos.erro}>Escolha uma opção antes de continuar.</Text>}
         </View>}
 
+        <BotaoReserva produtoId={id} variacao={variacao}/>
+        {feed && <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname:'/(tabs)/feed', params:{ produtoId:id } })} estilo={estilos.maisDaLoja}>
+          <Text style={estilos.maisDaLojaTexto}>Ver esta peça no Feed</Text><Ionicons name="play-circle-outline" size={20} color={cores.azulEletrico}/>
+        </Tocavel>}
         <View style={estilos.bloco}><Campo rotulo="Observação para a loja (opcional)" valor={observacao} aoMudar={(v) => setObservacao(v.slice(0, 140))} placeholder="Ex.: embrulhar para presente" /></View>
         <Tocavel accessibilityRole="link" onPress={() => router.push(`/loja/${loja.id}`)} estilo={estilos.maisDaLoja}><Text style={estilos.maisDaLojaTexto}>Ver mais produtos desta loja</Text><Ionicons name="arrow-forward" size={17} color={cores.azulEletrico} /></Tocavel>
       </Surgir>
     </ScrollView>
 
-    <View style={estilos.rodape}>
+    <SafeAreaView edges={['left', 'right', 'bottom']} style={estilos.rodape}>
       <View style={estilos.rodapeTopo}><Text style={estilos.precoRodape}>{formatarReais(produto.precoCentavos * quantidade)}</Text><Quantidade valor={quantidade} minimo={1} aoMudar={setQuantidade} /></View>
     {podePedir ? <View style={estilos.botoes}><Botao titulo="Adicionar ao carrinho" variante="secundario" aoTocar={() => adicionar(false)} estilo={{ flex: 1 }} /><Botao titulo="Comprar agora" aoTocar={() => adicionar(true)} estilo={{ flex: 1 }} /></View> : <Text style={estilos.indisponivel}>{!atendeCidade ? 'Entrega para a cidade selecionada ainda não está disponível.' : !abertaAgora ? 'Loja fechada agora.' : opcaoSemEstoque ? 'Estoque insuficiente para a quantidade escolhida.' : 'Produto indisponível no momento.'}</Text>}
-    </View>
+    </SafeAreaView>
 
     <Confirmacao visivel={!!pendente} titulo="Seu carrinho tem itens de outra loja" mensagem={`Cada pedido é de uma loja só. Esvaziar o carrinho e começar com ${loja.nome}?`} confirmar="Esvaziar e adicionar" perigo aoCancelar={() => setPendente(null)} aoConfirmar={() => { const destino = pendente?.comprarAgora; if (pendente) carrinho.recomecarCom(pendente.item, loja.nome); setPendente(null); if (destino) router.push('/carrinho'); else router.back(); }} />
   </View>;
@@ -179,14 +190,14 @@ const estilos = StyleSheet.create({
   secao: { color: cores.texto, fontSize: fonte.media, fontWeight: '800' },
   descricao: { color: cores.textoSuave, lineHeight: 21, fontSize: fonte.normal, marginTop: 6 },
   opcoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 11 },
-  opcao: { minWidth: 56, minHeight: 42, paddingHorizontal: 13, borderRadius: raio.sm, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: cores.borda, backgroundColor: cores.branco },
-  opcaoAtiva: { borderColor: cores.azulEletrico, backgroundColor: cores.azulEletrico },
+  opcao: { ...vidro.claro, minWidth: 56, minHeight: 42, paddingHorizontal: 13, borderRadius: raio.sm, alignItems: 'center', justifyContent: 'center' },
+  opcaoAtiva: vidro.primario,
   opcaoEsgotada: { opacity: 0.4 },
   opcaoTexto: { color: cores.texto, fontWeight: '700' },
   opcaoTextoAtivo: { color: cores.branco },
   maisDaLoja: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, padding: 15, marginTop: 12, borderRadius: raio.md, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda },
   maisDaLojaTexto: { color: cores.azulEletrico, fontWeight: '800' },
-  rodape: { backgroundColor: cores.branco, borderTopWidth: 1, borderTopColor: cores.borda, padding: 12, paddingHorizontal: 16, gap: 10 },
+  rodape: { ...vidro.rodape, padding: 12, paddingHorizontal: 16, gap: 10 },
   rodapeTopo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   precoRodape: { color: cores.azul, fontWeight: '900', fontSize: fonte.media + 1 },
   botoes: { flexDirection: 'row', gap: 9 },

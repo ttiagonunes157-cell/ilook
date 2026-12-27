@@ -14,6 +14,7 @@ import {
   type StatusPedido,
 } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { avaliacaoDoPedido, avaliarPedido, cancelarPedido, confirmarEntregaNacional, confirmarRetirada, mensagemDeErro, obterPedido, pagarDeTeste, repetirPedido, renovarCodigoEntrega, solicitarPosVenda, rastreio } from '../../src/api';
 import type { Pedido, Rastreio } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
@@ -132,7 +133,8 @@ export default function AcompanharPedido() {
   const freteNacional = pedido.frete?.provedor === 'MELHOR_ENVIO' || entrega?.tipo === 'NACIONAL';
   const linhaDoTempoPedido = freteNacional
     ? LINHA_DO_TEMPO.filter((s) => !['BUSCANDO_ENTREGADOR','ENTREGADOR_A_CAMINHO','ENTREGADOR_NA_LOJA','EM_ROTA','ENTREGADOR_NO_DESTINO','PROBLEMA_NA_ENTREGA'].includes(s))
-    : LINHA_DO_TEMPO;
+    : LINHA_DO_TEMPO.filter((s) => !STATUS_RASTREIO_NACIONAL.includes(s) &&
+        (pedido.tipoEntrega !== 'RETIRADA' || ['AGUARDANDO_PAGAMENTO','PAGO','ACEITO','EM_PREPARO','PRONTO','ENTREGUE'].includes(s)));
 
   async function cancelar() {
     setConfirmarCancelamento(false);
@@ -176,7 +178,7 @@ export default function AcompanharPedido() {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: cores.fundo }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <View style={[estilos.topo, deuErro && { backgroundColor: cores.erro }]}>
+      <View style={[estilos.topo, deuErro && vidro.perigo]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ flex: 1 }}>
             <Text style={estilos.numero}>
@@ -471,7 +473,7 @@ export default function AcompanharPedido() {
 }
 
 const estilos = StyleSheet.create({
-  topo: { backgroundColor: cores.azul, borderRadius: raio.lg, padding: 16 },
+  topo: { ...vidro.escuro, borderRadius: raio.lg, padding: 16 },
   pago: {
     flexDirection: 'row',
     alignItems: 'center',

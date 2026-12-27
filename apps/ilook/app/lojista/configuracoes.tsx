@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import * as Location from 'expo-location';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import { calcularTaxaEntrega, formatarReais, lerReais, mascararDinheiro } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { atualizarChavePix, atualizarMinhaLoja, desconectarMelhorEnvio, enviarImagemLoja, iniciarConexaoMelhorEnvio, mensagemDeErro, minhaLoja, removerImagemLoja } from '../../src/api';
 import type { MinhaLoja } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
@@ -29,8 +31,28 @@ const reais = (centavos: number) => (centavos === 0 ? '0,00' : mascararDinheiro(
 const lerValor = (v: string) => (v.trim() === '' ? 0 : lerReais(v));
 const soNumero = (v: string) => v.replace(/[^\d,]/g, '').replace(/,(?=.*,)/g, '').slice(0, 5);
 
-/** GPS do navegador (no app instalado ainda não há leitor de GPS; aí a loja é achada pelo endereço). */
-const gpsDoNavegador = (globalThis as { navigator?: { geolocation?: Geolocation } }).navigator?.geolocation;
+async function posicaoDaLoja() {
+  if (Platform.OS === 'web') {
+    return new Promise<GeolocationCoordinates>((ok, falhou) => {
+      if (!navigator.geolocation) return falhou(new Error('GPS indisponível neste navegador.'));
+      navigator.geolocation.getCurrentPosition(p=>ok(p.coords),
+        ()=>falhou(new Error('Confira a permissão de localização do navegador e tente novamente.')),
+        {enableHighAccuracy:true, maximumAge:0, timeout:20000});
+    });
+  }
+  const permissao=await Location.requestForegroundPermissionsAsync();
+  if (!permissao.granted) throw new Error('Permita o acesso à localização durante o uso para marcar a loja.');
+  if (!await Location.hasServicesEnabledAsync()) throw new Error('Ative a localização do aparelho para marcar a loja.');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ponto=await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy:Location.Accuracy.High }),
+      new Promise<never>((_,falhou)=>{timer=setTimeout(()=>falhou(new Error('Sem sinal de GPS. Tente novamente na entrada da loja.')),20000);}),
+    ]);
+    if(ponto.mocked) throw new Error('Desative a localização simulada para marcar a loja.');
+    return ponto.coords;
+  } finally {clearTimeout(timer);}
+}
 
 /** Aparência da loja (logo e capa) e entrega (taxa e tempo). */
 export default function ConfiguracoesDaLoja() {
@@ -160,27 +182,17 @@ export default function ConfiguracoesDaLoja() {
     }
   }
 
-  function marcarLocalizacao() {
-    if (!gpsDoNavegador) return;
+  async function marcarLocalizacao() {
     setResultado(null);
     setSalvando('local');
-    gpsDoNavegador.getCurrentPosition(
-      async (p) => {
-        try {
-          atualizarLoja(await atualizarMinhaLoja({ localizacao: { lat: p.coords.latitude, lng: p.coords.longitude } }));
-          setResultado({ ok: true, texto: 'Localização da loja salva.' });
-        } catch (e) {
-          setResultado({ ok: false, texto: mensagemDeErro(e) });
-        } finally {
-          setSalvando('');
-        }
-      },
-      () => {
-        setResultado({ ok: false, texto: 'Não deu para ler a localização. Confira se o navegador tem permissão.' });
-        setSalvando('');
-      },
-      { enableHighAccuracy: true, timeout: 15000 },
-    );
+    try {
+      const {latitude,longitude,accuracy}=await posicaoDaLoja();
+      if (accuracy==null || !Number.isFinite(accuracy) || accuracy>100) throw new Error('Localização imprecisa. Ative a localização precisa e tente na entrada da loja.');
+      atualizarLoja(await atualizarMinhaLoja({localizacao:{lat:latitude,lng:longitude}}));
+      setResultado({ok:true,texto:'Localização da loja salva.'});
+    } catch (e) {
+      setResultado({ok:false,texto:mensagemDeErro(e)});
+    } finally {setSalvando('');}
   }
 
   async function salvarPix() {
@@ -326,20 +338,13 @@ export default function ConfiguracoesDaLoja() {
                 O serviço de mapas do Ilook ainda não está ligado. Até ligar, não dá para medir a distância e o cliente paga a taxa fixa acima.
               </Text>
             )}
-            <Text style={estilos.suave}>
-              Localização da loja: {loja.localizacaoDefinida ? 'marcada.' : 'achada pelo endereço cadastrado.'}
-            </Text>
-            {!!gpsDoNavegador && (
-              <Botao
-                titulo={loja.localizacaoDefinida ? 'Marcar de novo (estou na loja)' : 'Usar minha localização (estou na loja)'}
-                variante="secundario"
-                aoTocar={marcarLocalizacao}
-                carregando={salvando === 'local'}
-                desativado={!!salvando}
-              />
-            )}
           </Surgir>
         )}
+        <Text style={estilos.suave}>
+          {loja.localizacaoDefinida ? 'Retirada marcada no mapa.' : 'Marque a entrada da loja para orientar o entregador.'}
+        </Text>
+        <Botao titulo={loja.localizacaoDefinida ? 'Marcar de novo (estou na loja)' : 'Usar minha localização (estou na loja)'}
+          variante="secundario" aoTocar={marcarLocalizacao} carregando={salvando === 'local'} desativado={!!salvando} />
 
         <Campo
           rotulo="Ajuda para achar entregador: até (R$)"
@@ -409,8 +414,8 @@ const estilos = StyleSheet.create({
   exemplos: { backgroundColor: cores.fundo, borderRadius: raio.md, padding: 12, gap: 2 },
   exemplosTitulo: { fontWeight: '700', color: cores.texto, marginBottom: 4 },
   aviso: { backgroundColor: cores.alertaClaro, borderRadius: raio.md, padding: 10, color: cores.texto },
-  ufChip: { minWidth: 44, paddingHorizontal: 10, paddingVertical: 9, alignItems: 'center', borderRadius: raio.pilula, borderWidth: 1, borderColor: cores.borda, backgroundColor: cores.branco },
-  ufChipAtiva: { backgroundColor: cores.azul, borderColor: cores.azul },
+  ufChip: { ...vidro.claro, minWidth: 44, paddingHorizontal: 10, paddingVertical: 9, alignItems: 'center', borderRadius: raio.pilula },
+  ufChipAtiva: vidro.escuro,
   ufChipTexto: { color: cores.texto, fontSize: fonte.pequena, fontWeight: '700' },
   ufChipTextoAtivo: { color: cores.branco },
   configLinha: { flexDirection:'row', alignItems:'center', gap:8, paddingVertical:6 },

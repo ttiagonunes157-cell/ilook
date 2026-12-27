@@ -4,6 +4,7 @@ import { Redirect, router, Stack, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { alternarFavorito, mensagemDeErro, meusFavoritos, obterProduto } from '../../src/api';
 import { Botao } from '../../src/componentes/Botao';
 import { Foto } from '../../src/componentes/Foto';
@@ -95,9 +96,9 @@ const estilos = StyleSheet.create({
   conteudo: { padding: 16, paddingBottom: 30 },
   titulo: { fontSize: fonte.titulo + 2, fontWeight: '900', color: cores.texto },
   subtitulo: { fontSize: fonte.normal, color: cores.textoSuave, marginTop: 4 },
-  filtros: { flexDirection: 'row', gap: 8, marginTop: 18, marginBottom: 14 },
-  filtro: { borderRadius: raio.pilula, borderWidth: 1, borderColor: cores.borda, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: cores.branco },
-  filtroAtivo: { backgroundColor: cores.azul, borderColor: cores.azul },
+  filtros: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18, marginBottom: 14 },
+  filtro: { ...vidro.claro, borderRadius: raio.pilula, paddingHorizontal: 15, paddingVertical: 9 },
+  filtroAtivo: vidro.escuro,
   filtroTexto: { color: cores.texto, fontWeight: '700' },
   filtroTextoAtivo: { color: cores.branco },
   card: { backgroundColor: cores.branco, borderRadius: raio.lg, padding: 12, borderWidth: 1, borderColor: cores.borda, marginBottom: 10 },

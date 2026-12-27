@@ -1,3 +1,6 @@
+import { excluirRewards } from './rewards';
+import { excluirReservas } from './reservas';
+import { excluirFeed } from './feed';
 import {
   aceitesFaltando,
   etapasLoja,
@@ -21,6 +24,7 @@ import { conflito, ErroHttp, naoAutenticado, pedidoInvalido } from '../erros';
 import type { Limitador } from '../limites';
 import { conferirSenha, gerarHashSenha, hashToken, novoToken, precisaReforcar, SENHA_MAXIMA } from '../seguranca';
 import { usuarioDTO } from './formatos';
+import { lojaDoColaborador } from './lojas';
 import { exigirAceites, lerAceites, papeisDe, pendentes, registrarAceites } from './aceites';
 import { municipioPorNomeUF } from './geografia';
 
@@ -41,7 +45,7 @@ function formCliente(corpo: any): FormCliente {
   };
 }
 
-async function criarSessao(banco: Banco, usuarioId: string) {
+export async function criarSessao(banco: Banco, usuarioId: string) {
   const { token, hash } = novoToken();
   await banco.query(`insert into sessoes (token_hash, usuario_id, expira_em) values ($1, $2, now() + interval '${DIAS_SESSAO} days')`, [
     hash,
@@ -195,14 +199,14 @@ export async function cadastrarLojista(banco: Banco, corpo: unknown, usuarioLoga
  * Login. Contra força bruta: além do limite por IP (na rota), cada conta trava por 15 minutos
  * depois de 10 senhas erradas seguidas, venham de onde vierem.
  */
-export async function entrar(banco: Banco, corpo: any, falhasPorConta?: Limitador) {
+async function conferirCredenciais(banco: Banco, corpo: any, falhasPorConta?: Limitador) {
   const email = texto(corpo?.email).trim().toLowerCase();
   const senha = texto(corpo?.senha);
   if (!validarEmail(email).ok || !senha || senha.length > SENHA_MAXIMA) throw pedidoInvalido('Informe e-mail e senha.');
   if (falhasPorConta?.bloqueado(email)) {
     throw new ErroHttp(429, 'Muitas tentativas erradas nesta conta. Espere 15 minutos ou fale com o suporte.');
   }
-  const [u] = await banco.query('select * from usuarios where email = $1', [email]);
+  const [u] = await banco.query('select * from usuarios where email = $1 and excluido_em is null', [email]);
   // Mesmo tempo de resposta com ou sem conta, para não revelar quais e-mails existem.
   const ok = u ? await conferirSenha(senha, u.senha_hash) : (await gerarHashSenha(senha), false);
   if (!u || !ok) {
@@ -210,9 +214,20 @@ export async function entrar(banco: Banco, corpo: any, falhasPorConta?: Limitado
     throw naoAutenticado();
   }
   falhasPorConta?.zerar(email);
+  return u;
+}
+
+export async function entrar(banco: Banco, corpo: any, falhasPorConta?: Limitador) {
+  const u = await conferirCredenciais(banco, corpo, falhasPorConta);
+  const senha = texto(corpo?.senha);
   // Senha guardada com o custo antigo: reforça agora que temos a senha certa.
-  if (precisaReforcar(u.senha_hash)) await banco.query('update usuarios set senha_hash = $2 where id = $1', [u.id, await gerarHashSenha(senha)]);
-  return { token: await criarSessao(banco, u.id), usuario: await eu(banco, u) };
+  const reforco = precisaReforcar(u.senha_hash) ? await gerarHashSenha(senha) : null;
+  return banco.transacao(async tx => {
+    const [atual] = await tx.query('select * from usuarios where id=$1 and excluido_em is null for update',[u.id]);
+    if (!atual || atual.senha_hash !== u.senha_hash) throw naoAutenticado();
+    if (reforco) await tx.query('update usuarios set senha_hash=$2 where id=$1',[u.id,reforco]);
+    return { token: await criarSessao(tx, u.id), usuario: await eu(tx, atual) };
+  });
 }
 
 async function entregadorDe(banco: Banco, usuarioId: string) {
@@ -223,7 +238,7 @@ async function entregadorDe(banco: Banco, usuarioId: string) {
 export async function usuarioDoToken(banco: Banco, token: string): Promise<Linha | null> {
   if (!token) return null;
   const [u] = await banco.query(
-    `select u.* from sessoes s join usuarios u on u.id = s.usuario_id where s.token_hash = $1 and s.expira_em > now()`,
+    `select u.* from sessoes s join usuarios u on u.id = s.usuario_id where s.token_hash = $1 and s.expira_em > now() and u.excluido_em is null`,
     [hashToken(token)],
   );
   return u ?? null;
@@ -233,12 +248,27 @@ export async function sair(banco: Banco, token: string) {
   await banco.query('delete from sessoes where token_hash = $1', [hashToken(token)]);
 }
 
+export async function encerrarSessoes(banco: Banco, usuario: Linha, token: string, corpo: unknown,
+  prepararSaida: (tx: Banco) => Promise<void>) {
+  const senha = texto((corpo as {senha?:unknown} | null)?.senha);
+  if (!senha || senha.length > SENHA_MAXIMA || !(await conferirSenha(senha, usuario.senha_hash))) {
+    throw new ErroHttp(403, 'Senha incorreta.');
+  }
+  await banco.transacao(async tx => {
+    const [conta] = await tx.query('select senha_hash from usuarios where id=$1 and excluido_em is null for update',[usuario.id]);
+    if (!conta || conta.senha_hash !== usuario.senha_hash || !(await usuarioDoToken(tx,token))) throw naoAutenticado();
+    await prepararSaida(tx);
+    await tx.query('delete from sessoes where usuario_id=$1',[usuario.id]);
+    await tx.query('delete from aparelhos_push where usuario_id=$1',[usuario.id]);
+  });
+}
+
 export async function eu(banco: Banco, usuario: Linha) {
   let loja = await lojaDoDono(banco, usuario.id);
   let membro: { permissao: string } | null = null;
   if (!loja) {
-    const [acesso] = await banco.query(`select l.*,m.permissao from loja_membros m join lojas l on l.id=m.loja_id where m.usuario_id=$1 order by m.criado_em limit 1`, [usuario.id]);
-    if (acesso) { loja = acesso; membro = { permissao: acesso.permissao }; }
+    const acesso = await lojaDoColaborador(banco,usuario.id);
+    if (acesso) { loja = acesso; membro = { permissao: acesso.acesso_permissao }; }
   }
   const entregador = await entregadorDe(banco, usuario.id);
   // Funcionários recebem o acesso de cliente; não passam a ser titulares da loja para aceitar termos ou abrir o cadastro.
@@ -252,16 +282,49 @@ export async function papeisDoUsuario(banco: Banco, usuarioId: string) {
 
 // ---------------------------------------------------------------- Excluir conta
 
+async function conferirPendenciasFinanceiras(banco: Banco, lojaId?: string, entregadorId?: string) {
+  if (lojaId) {
+    const [pendente] = await banco.query(
+      "select 1 from repasses where loja_id=$1 and status not in ('PAGO','CANCELADO') limit 1", [lojaId],
+    );
+    if (pendente) throw conflito('Sua loja ainda tem repasses pendentes. Confira o financeiro antes de excluir a conta.');
+  }
+  if (entregadorId) {
+    // CARTEIRA é o histórico do crédito. O saldo pode já ter sido reservado por um saque.
+    const [estado] = await banco.query(
+      `select exists(select 1 from ganhos_entregador where entregador_id=$1
+           and status not in ('PAGO','CANCELADO','CARTEIRA')) as ganhos,
+         exists(select 1 from saques_entregador where entregador_id=$1
+           and status in ('SOLICITADO','ENVIANDO','ENVIADO')) as saque,
+         (select coalesce(sum(valor_centavos),0) <> 0 from carteira_entregador_lancamentos
+           where entregador_id=$1) as saldo`, [entregadorId],
+    );
+    if (estado.ganhos) throw conflito('Você ainda tem ganhos a receber. Espere o pagamento deles para excluir a conta.');
+    if (estado.saque) throw conflito('Há um saque em andamento. Aguarde a confirmação do Pix antes de excluir a conta.');
+    if (estado.saldo) throw conflito('Há saldo na carteira do entregador. Resolva o saldo antes de excluir a conta.');
+  }
+}
+
 /**
  * Exclui a conta (LGPD e regra das lojas de aplicativos): confere a senha, recusa se houver pedido,
  * corrida ou dinheiro em andamento, cancela a mensalidade da loja e apaga os dados pessoais.
  * Pedidos e pagamentos continuam guardados (a lei fiscal manda), ligados a uma conta sem dados.
  */
+export async function excluirContaPelaWeb(banco: Banco, corpo: any, falhas: Limitador, cancelar: (id: string) => Promise<void>) {
+  if (corpo?.confirmar !== true) throw pedidoInvalido('Confirme que deseja excluir a sua conta.');
+  const usuario = await conferirCredenciais(banco, corpo, falhas);
+  return excluirContaAutenticada(banco, usuario, () => cancelar(usuario.id));
+}
+
 export async function excluirConta(banco: Banco, usuario: Linha, corpo: any, cancelarMensalidade: () => Promise<void>) {
   const senha = texto(corpo?.senha);
   if (!senha || senha.length > SENHA_MAXIMA || !(await conferirSenha(senha, usuario.senha_hash))) {
     throw new ErroHttp(403, 'Senha incorreta.');
   }
+  return excluirContaAutenticada(banco, usuario, cancelarMensalidade);
+}
+
+async function excluirContaAutenticada(banco: Banco, usuario: Linha, cancelarMensalidade: () => Promise<void>) {
   const emAndamento = (linhas: { status: string }[]) => linhas.some((l) => !statusFinal(l.status as never));
   if (emAndamento(await banco.query('select status from pedidos where cliente_id = $1', [usuario.id]))) {
     throw conflito('Você tem um pedido em andamento (ou esperando pagamento). Espere ele terminar, ou cancele, para excluir a conta.');
@@ -271,24 +334,27 @@ export async function excluirConta(banco: Banco, usuario: Linha, corpo: any, can
     if (emAndamento(await banco.query('select status from pedidos where loja_id = $1', [loja.id]))) {
       throw conflito('Sua loja tem pedidos em andamento. Termine ou cancele esses pedidos antes de excluir a conta.');
     }
-    const [{ n }] = await banco.query(`select count(*)::int as n from repasses where loja_id = $1 and status = 'A_PAGAR'`, [loja.id]);
-    if (n > 0) throw conflito('Sua loja ainda tem repasses a receber. Espere o pagamento deles para excluir a conta.');
   }
   const entregador = await entregadorDe(banco, usuario.id);
   if (entregador) {
     if (emAndamento(await banco.query('select status from pedidos where entregador_id = $1', [entregador.id]))) {
       throw conflito('Você está numa corrida. Termine a entrega antes de excluir a conta.');
     }
-    const [{ n }] = await banco.query(
-      `select count(*)::int as n from ganhos_entregador where entregador_id = $1 and status in ('A_PAGAR', 'ENVIANDO', 'ENVIADO', 'BLOQUEADO', 'FALHOU')`,
-      [entregador.id],
-    );
-    if (n > 0) throw conflito('Você ainda tem ganhos a receber. Espere o pagamento deles para excluir a conta.');
   }
+  await conferirPendenciasFinanceiras(banco, loja?.id, entregador?.id);
+  const [visita] = await banco.query(`select r.id from reservas r join lojas l on l.id=r.loja_id
+    where r.estado='PRESENTE' and (r.cliente_id=$1 or l.dono_id=$1) limit 1`,[usuario.id]);
+  if (visita) throw conflito('Conclua a visita na loja antes de excluir a conta.');
   // Fora da transação: se o Mercado Pago falhar, nada é apagado e a pessoa tenta de novo.
   if (loja) await cancelarMensalidade();
 
   await banco.transacao(async (tx) => {
+    const [atual] = await tx.query('select senha_hash from usuarios where id=$1 and excluido_em is null for update',[usuario.id]);
+    if (!atual || atual.senha_hash !== usuario.senha_hash) throw naoAutenticado();
+    // O cancelamento externo pode levar tempo. Releia sob os mesmos bloqueios usados na carteira.
+    if (loja) await tx.query('select id from lojas where id=$1 for update', [loja.id]);
+    if (entregador) await tx.query('select id from entregadores where id=$1 for update', [entregador.id]);
+    await conferirPendenciasFinanceiras(tx, loja?.id, entregador?.id);
     if (loja) await tx.query('update lojas set aberta = false where id = $1', [loja.id]);
     if (entregador) {
       await tx.query(
@@ -301,7 +367,13 @@ export async function excluirConta(banco: Banco, usuario: Linha, corpo: any, can
          senha_hash = '!', admin = false, excluido_em = now() where id = $1`,
       [usuario.id, `excluida-${usuario.id}@ilook.invalido`, cifrar('')],
     );
+    await tx.query('delete from identidades_google where usuario_id=$1',[usuario.id]);
     await tx.query('delete from sessoes where usuario_id = $1', [usuario.id]);
     await tx.query('delete from aparelhos_push where usuario_id = $1', [usuario.id]);
+    await tx.query('delete from loja_membros where usuario_id=$1',[usuario.id]);
+    if (loja) await tx.query('delete from loja_membros where loja_id=$1',[loja.id]);
+    await excluirRewards(tx, usuario.id);
+    await excluirReservas(tx, usuario.id);
+    await excluirFeed(tx, usuario.id);
   });
 }

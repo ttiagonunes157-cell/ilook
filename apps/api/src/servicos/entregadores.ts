@@ -31,6 +31,7 @@ import { conflito, ErroHttp, exigir, naoEncontrado, pedidoInvalido, proibido } f
 import { gerarHashSenha, iguaisSemVazarTempo, novoToken } from '../seguranca';
 import { usuarioDTO } from './formatos';
 import { ehUuid } from './lojas';
+import { REPASSE_LIBERADO } from './repasses';
 import { aplicar, mudar, type Contexto } from './pedidos';
 import { avisarUsuario } from '../avisos/push';
 import { verificarCapacidadePedidos } from './operacao-cidades';
@@ -170,7 +171,9 @@ async function corridaAtualId(banco: Banco, entregadorId: string) {
 
 export async function meuCadastro(banco: Banco, usuarioId: string) {
   const e = await meuEntregador(banco, usuarioId);
-  return entregadorDTO(e, await corridaAtualId(banco, e.id));
+  const [ativo] = await banco.query(`select 1 from consentimento_localizacao_entregador
+    where usuario_id=$1 and consentido and revogado_em is null and encerrado_em is null limit 1`, [usuarioId]);
+  return { ...entregadorDTO(e, await corridaAtualId(banco, e.id)), localizacaoConsentida: !!ativo };
 }
 
 type TipoDocumentoEntregador = 'IDENTIDADE_FRENTE' | 'IDENTIDADE_VERSO' | 'SELFIE' | 'CNH_FRENTE' | 'CRLV' | 'CURSO_MOTOFRETE' | 'COMPROVANTE_ENDERECO';
@@ -264,6 +267,14 @@ export async function consentirLocalizacao(banco:Banco,usuarioId:string,aceito:u
 }
 
 export async function atualizarPosicao(banco: Banco, usuarioId: string, corpo: any) {
+  // Mesma ordem de bloqueio da revogação. Um ponto em trânsito não pode recriar a posição apagada.
+  return banco.transacao(async tx => {
+    await tx.query('select id from entregadores where usuario_id=$1 for update', [usuarioId]);
+    await registrarPosicao(tx, usuarioId, corpo);
+  });
+}
+
+async function registrarPosicao(banco: Banco, usuarioId: string, corpo: any) {
   const e = await meuEntregador(banco, usuarioId);
   exigirAprovado(e);
   exigir(e.disponivel || !!(await corridaAtualId(banco, e.id)), 'A localização só é recebida enquanto você está disponível ou em uma entrega ativa.');
@@ -713,7 +724,8 @@ export async function marcarGanhoPago(banco: Banco, pedidoId: string, comprovant
   if (!ehUuid(pedidoId)) throw naoEncontrado('Ganho não encontrado.');
   exigir(typeof comprovante === 'string' && comprovante.trim().length >= 4 && comprovante.length <= 200, 'Informe o comprovante (ex.: ID do Pix).');
   const [g] = await banco.query(
-    `update ganhos_entregador set status = 'PAGO', pago_em = now(), comprovante = $2 where pedido_id = $1 and status = 'A_PAGAR' returning pedido_id`,
+    `update ganhos_entregador x set status = 'PAGO', pago_em = now(), comprovante = $2
+       where pedido_id = $1 and status = 'A_PAGAR' and ${REPASSE_LIBERADO} returning pedido_id`,
     [pedidoId, (comprovante as string).trim()],
   );
   if (!g) throw conflito('Ganho não encontrado ou já pago.');

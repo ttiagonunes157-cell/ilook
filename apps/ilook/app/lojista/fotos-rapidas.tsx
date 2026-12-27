@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { enviarFotoProduto, mensagemDeErro, meusProdutos } from '../../src/api';
 import type { Produto } from '../../src/api/tipos';
 import { BarraProgresso, Confirmado, ListaEsqueleto, Surgir } from '../../src/animacao';
@@ -111,7 +112,7 @@ export default function FotosRapidas() {
 
 const estilos = StyleSheet.create({
   centro: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: cores.branco },
-  topo: { padding: 16, gap: 8, backgroundColor: cores.branco, borderBottomWidth: 1, borderBottomColor: cores.borda },
+  topo: { ...vidro.topo, padding: 16, gap: 8 },
   contagem: { fontWeight: '700', color: cores.azulEscuro },
   cartao: { margin: 16, padding: 24, borderRadius: raio.lg, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda, gap: 8, alignItems: 'center' },
   codigo: { fontSize: fonte.media, fontWeight: '800', color: cores.azul, letterSpacing: 1 },

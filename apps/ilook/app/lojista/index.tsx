@@ -3,11 +3,13 @@ import { Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from '
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { atualizarMinhaLoja, iniciarAssinatura, mensagemDeErro, minhaLoja } from '../../src/api';
 import { TEXTO_PUSH } from '../../src/avisos';
 import { useAlertaPedidos } from '../../src/estado/alertaPedidos';
 import type { MinhaLoja } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
+import { useRecursos } from '../../src/recursos';
 import { Carregando, ErroCarregar } from '../../src/componentes/Carregando';
 import { LogoLoja } from '../../src/componentes/CartaoLoja';
 import { useSessao } from '../../src/estado/sessao';
@@ -15,6 +17,7 @@ import { formatarReais, planoPorId } from '@ilook/shared';
 
 /** Painel da loja dentro do app (modo lojista). */
 export default function PainelDaLoja() {
+  const recursos = useRecursos();
   const { usuario, carregando, recarregar: recarregarSessao } = useSessao();
   const [loja, setLoja] = useState<MinhaLoja | null>(null);
   const { novos, push, testarSom, religarNotificacoes } = useAlertaPedidos();
@@ -189,6 +192,8 @@ export default function PainelDaLoja() {
       <View style={estilos.grade}>
         {verPedidos && <Atalho icone="receipt" titulo={novos ? `Pedidos (${novos} ${novos === 1 ? 'novo' : 'novos'})` : 'Pedidos'} aoTocar={() => router.push('/lojista/pedidos')} destaque={novos > 0} />}
         {verProdutos && <Atalho icone="pricetags" titulo="Produtos" aoTocar={() => router.push('/lojista/produtos')} />}
+        {!membro && (recursos.reservas||recursos.pendenciaLoja) && <Atalho icone="calendar" titulo="Reservas" aoTocar={() => router.push('/lojista/reservas')} />}
+        {!membro && recursos.feed && <Atalho icone="videocam" titulo="Vídeos do Feed" aoTocar={() => router.push('/lojista/feed')} />}
         {!membro && <Atalho icone="wallet" titulo="Financeiro" aoTocar={() => router.push('/lojista/financeiro')} />}
         {!membro && <Atalho icone="images" titulo="Fotos e entrega" aoTocar={() => router.push('/lojista/configuracoes')} />}
         {!membro && <Atalho icone="school" titulo="Pedido teste" aoTocar={() => router.push('/lojista/pedido-teste')} />}
@@ -201,7 +206,7 @@ export default function PainelDaLoja() {
   );
 }
 
-function Atalho(p: { icone: 'receipt' | 'pricetags' | 'wallet' | 'school' | 'images' | 'ticket' | 'repeat' | 'stats-chart' | 'people'; titulo: string; aoTocar: () => void; destaque?: boolean }) {
+function Atalho(p: { icone: 'calendar' | 'videocam' | 'receipt' | 'pricetags' | 'wallet' | 'school' | 'images' | 'ticket' | 'repeat' | 'stats-chart' | 'people'; titulo: string; aoTocar: () => void; destaque?: boolean }) {
   return (
     <Pressable accessibilityRole="button" onPress={p.aoTocar} style={[estilos.atalho, p.destaque && { borderColor: cores.azul, borderWidth: 2 }]}>
       <Ionicons name={p.icone} size={26} color={cores.azul} />
@@ -211,7 +216,7 @@ function Atalho(p: { icone: 'receipt' | 'pricetags' | 'wallet' | 'school' | 'ima
 }
 
 const estilos = StyleSheet.create({
-  topo: { backgroundColor: cores.azul, borderRadius: raio.lg, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  topo: { ...vidro.escuro, borderRadius: raio.lg, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
   nome: { color: cores.branco, fontSize: fonte.titulo, fontWeight: '800' },
   sub: { color: cores.azulClaro, marginTop: 2 },
   cartao: { backgroundColor: cores.branco, borderRadius: raio.lg, padding: 16, gap: 10, borderWidth: 1, borderColor: cores.borda },
@@ -221,6 +226,6 @@ const estilos = StyleSheet.create({
   aberta: { backgroundColor: cores.azulEscuro, borderColor: cores.azulEscuro },
   erro: { color: cores.erro, textAlign: 'center' },
   grade: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  atalho: { flexBasis: '47%', flexGrow: 1, backgroundColor: cores.branco, borderRadius: raio.lg, padding: 16, gap: 8, alignItems: 'center', borderWidth: 1, borderColor: cores.borda },
+  atalho: { ...vidro.claro, flexBasis: '47%', flexGrow: 1, borderRadius: raio.lg, padding: 16, gap: 8, alignItems: 'center' },
   atalhoTexto: { fontWeight: '700', color: cores.texto, textAlign: 'center' },
 });

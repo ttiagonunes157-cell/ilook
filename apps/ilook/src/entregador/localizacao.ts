@@ -14,9 +14,15 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TAREFA_LOCALIZACAO_ENTRE
     const latest = locations?.at(-1);
     if (!latest || latest.mocked === true || !coordenadaValida({ lat: latest.coords.latitude, lng: latest.coords.longitude })) return;
     const token = await lerToken();
-    if (!token) return;
-    api.definirToken(token);
-    await api.enviarPosicao(latest.coords.latitude, latest.coords.longitude, false, latest.coords.accuracy ?? undefined).catch(() => undefined);
+    if (!token) return pararRastreamentoEmSegundoPlano();
+    try {
+      await api.enviarPosicaoEmSegundoPlano(token, latest.coords.latitude, latest.coords.longitude, latest.coords.accuracy ?? undefined);
+    } catch (e) {
+      // Sem rede, aguardar a próxima posição. Respeitar também revogação em outro aparelho.
+      if (e instanceof api.ErroApi && [401,403,409].includes(e.status) && (await lerToken()) === token) {
+        await pararRastreamentoEmSegundoPlano();
+      }
+    }
   });
 }
 
@@ -24,9 +30,17 @@ export type ResultadoPermissaoLocalizacao = 'ok' | 'sem-permissao-uso' | 'sem-pe
 
 /** Chamada apenas depois da explicação exibida ao entregador. */
 export async function solicitarPermissaoParaFicarOnline(): Promise<ResultadoPermissaoLocalizacao> {
+  if (Platform.OS === 'web') {
+    const geolocation = globalThis.navigator?.geolocation;
+    if (!geolocation) return 'gps-desligado';
+    return new Promise((resolve) => geolocation.getCurrentPosition(
+      () => resolve('web'),
+      (erro) => resolve(erro.code === erro.PERMISSION_DENIED ? 'sem-permissao-uso' : 'gps-desligado'),
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    ));
+  }
   const uso = await Location.requestForegroundPermissionsAsync();
   if (uso.status !== 'granted') return 'sem-permissao-uso';
-  if (Platform.OS === 'web') return 'web';
   const segundoPlano = await Location.requestBackgroundPermissionsAsync();
   if (segundoPlano.status !== 'granted') return 'sem-permissao-segundo-plano';
   if (!(await Location.hasServicesEnabledAsync())) return 'gps-desligado';

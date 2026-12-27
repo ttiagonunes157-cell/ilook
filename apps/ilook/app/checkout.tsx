@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +14,8 @@ import {
   type FormEndereco,
 } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../src/componentes/Vidro';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { cotarFrete, cotarFreteNacional, criarPedido, enderecosSalvos, mensagemDeErro, obterLoja, salvarEndereco, validarCupom } from '../src/api';
 import type { CotacaoFreteNacional, FormaPagamento, Frete, Loja } from '../src/api/tipos';
 import { Pulsar, Surgir, Tocavel } from '../src/animacao';
@@ -22,6 +24,8 @@ import { Botao } from '../src/componentes/Botao';
 import { Campo } from '../src/componentes/Campo';
 import { useCarrinho } from '../src/estado/carrinho';
 import { useSessao } from '../src/estado/sessao';
+import { useRecursos } from '../src/recursos';
+import { BeneficiosRewards, useToqueRewards } from '../src/componentes/BeneficiosRewards';
 
 type Endereco = FormEndereco;
 const chaveCidade = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/[^a-z0-9]/g, '');
@@ -29,6 +33,8 @@ const chaveCidade = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g
 export default function Checkout() {
   const { usuario, carregando } = useSessao();
   const carrinho = useCarrinho();
+  const { rewards } = useRecursos();
+  const confirmarToque = useToqueRewards();
   const [loja, setLoja] = useState<Loja | null>(null);
   const [endereco, setEndereco] = useState<Endereco>(ENDERECO_VAZIO);
   const [pagamento, setPagamento] = useState<FormaPagamento>('PIX');
@@ -50,6 +56,33 @@ export default function Checkout() {
   const [codigoCupom, setCodigoCupom] = useState('');
   const [cupom, setCupom] = useState<{codigo:string;descontoCentavos:number}|null>(null);
   const [cupomStatus, setCupomStatus] = useState('');
+  const tentativaCupom = useRef(0);
+  const [validandoCupom, setValidandoCupom] = useState(false);
+  function editarCodigo(codigo: string) {
+    tentativaCupom.current++;
+    setValidandoCupom(false);
+    setCodigoCupom(codigo.toUpperCase());
+    setCupom(null);
+    setCupomStatus('');
+  }
+  useEffect(() => { editarCodigo(''); }, [usuario?.id, carrinho.lojaId, carrinho.subtotalCentavos]);
+  async function aplicarCodigo(codigo: string) {
+    if (!carrinho.lojaId) return;
+    editarCodigo(codigo);
+    const tentativa = tentativaCupom.current;
+    setValidandoCupom(true);
+    try {
+      const r = await validarCupom(carrinho.lojaId, codigo, carrinho.subtotalCentavos);
+      if (tentativa !== tentativaCupom.current) return;
+      setCupom({ codigo: r.codigo, descontoCentavos: r.descontoCentavos });
+      setCupomStatus(`Desconto de ${formatarReais(r.descontoCentavos)} aplicado.`);
+      confirmarToque();
+    } catch (e) {
+      if (tentativa === tentativaCupom.current) setCupomStatus(mensagemDeErro(e));
+    } finally {
+      if (tentativa === tentativaCupom.current) setValidandoCupom(false);
+    }
+  }
 
   useEffect(() => {
     if (carrinho.lojaId) obterLoja(carrinho.lojaId).then((d) => setLoja(d.loja), () => setLoja(null));
@@ -324,10 +357,11 @@ export default function Checkout() {
         <View style={estilos.cartao}>
           {carrinho.itens.map((item, i) => <View key={`${item.produto.id}-${i}`} style={estilos.linhaItem}><Text numberOfLines={1} style={estilos.itemResumo}>{item.quantidade}× {item.produto.nome}{item.variacao ? ` · ${item.variacao}` : ''}</Text><Text style={estilos.valorItem}>{formatarReais(item.produto.precoCentavos * item.quantidade)}</Text></View>)}
           <View style={estilos.resumoDivisor} />
-          <Campo rotulo="Cupom de desconto" valor={codigoCupom} aoMudar={(v)=>{setCodigoCupom(v.toUpperCase());setCupom(null);setCupomStatus('');}} placeholder="EXEMPLO10" maiusculas />
-          <Botao titulo="Aplicar cupom" variante="secundario" desativado={!codigoCupom.trim()} aoTocar={async()=>{
-            try { const r=await validarCupom(carrinho.lojaId!,codigoCupom,carrinho.subtotalCentavos); setCupom({codigo:r.codigo,descontoCentavos:r.descontoCentavos}); setCupomStatus(`Desconto de ${formatarReais(r.descontoCentavos)} aplicado.`); } catch(e) { setCupom(null); setCupomStatus(mensagemDeErro(e)); }
-          }} />
+          {rewards && carrinho.lojaId && <BeneficiosRewards key={usuario.id + carrinho.lojaId} lojaId={carrinho.lojaId}
+            subtotal={carrinho.subtotalCentavos} codigo={cupom?.codigo} aplicar={aplicarCodigo} />}
+          <Campo rotulo="Cupom de desconto" valor={codigoCupom} aoMudar={editarCodigo} placeholder="Código do cupom" maiusculas />
+          <Botao titulo="Aplicar cupom" variante="secundario" carregando={validandoCupom}
+            desativado={!codigoCupom.trim()} aoTocar={() => aplicarCodigo(codigoCupom)} />
           {!!cupomStatus && <Text style={estilos.nota}>{cupomStatus}</Text>}
           <Linha rotulo={`Produtos (${carrinho.lojaNome})`} valor={formatarReais(carrinho.subtotalCentavos)} />
           {!!cupom?.descontoCentavos && <Linha rotulo={`Cupom ${cupom.codigo}`} valor={`− ${formatarReais(cupom.descontoCentavos)}`} />}
@@ -348,7 +382,7 @@ export default function Checkout() {
         {!!erroGeral && <Text style={estilos.erro}>{erroGeral}</Text>}
         {mostrarErros && !semErros(erros) && <Text style={estilos.erro}>Confira os campos do endereço.</Text>}
       </ScrollView>
-      <View style={estilos.rodape}>
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={estilos.rodape}>
         <Botao
           titulo={
             esperandoFrete && freteStatus !== 'erro'
@@ -359,9 +393,9 @@ export default function Checkout() {
           }
           aoTocar={fazerPedido}
           carregando={enviando}
-          desativado={!loja || esperandoFrete}
+          desativado={!loja || esperandoFrete || validandoCupom}
         />
-      </View>
+      </SafeAreaView>
     </View>
   );
 }
@@ -382,21 +416,20 @@ const estilos = StyleSheet.create({
   cartao: { backgroundColor: cores.branco, borderRadius: raio.lg, padding: 14, borderWidth: 1, borderColor: cores.borda },
   duas: { flexDirection: 'row', gap: 10 },
   opcao: {
+    ...vidro.claro,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     padding: 14,
     borderRadius: raio.md,
-    borderWidth: 1.5,
-    borderColor: cores.borda,
     marginBottom: 8,
   },
-  opcaoAtiva: { borderColor: cores.azulEletrico, backgroundColor: cores.azulClaro },
+  opcaoAtiva: { borderColor: cores.azulEletrico, borderTopColor: cores.azulEletrico, borderBottomColor: cores.azulEletrico, backgroundColor: cores.azulClaro },
   radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: cores.borda },
   radioAtivo: { borderColor: cores.azulEletrico, borderWidth: 6 },
   opcaoTexto: { fontSize: fonte.normal + 1, fontWeight: '600', color: cores.texto },
   enderecos: { flexDirection:'row', flexWrap:'wrap', gap:8, marginTop:8 },
-  enderecoChip: { paddingHorizontal:12, paddingVertical:8, borderWidth:1, borderColor:cores.borda, borderRadius:999, backgroundColor:cores.azulClaro },
+  enderecoChip: { ...vidro.claro, paddingHorizontal:12, paddingVertical:8, borderRadius:999 },
   enderecoChipTexto: { color:cores.azulEscuro, fontWeight:'700' },
   nota: { fontSize: fonte.pequena + 1, color: cores.textoSuave, marginTop: 6, lineHeight: 18 },
   linha: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4, gap: 12 },
@@ -404,7 +437,7 @@ const estilos = StyleSheet.create({
   valor: { color: cores.texto, fontSize: fonte.normal },
   forte: { color: cores.texto, fontWeight: '800', fontSize: fonte.media },
   erro: { color: cores.erro, marginTop: 12, textAlign: 'center' },
-  rodape: { padding: 16, backgroundColor: cores.branco, borderTopWidth: 1, borderTopColor: cores.borda },
+  rodape: { ...vidro.rodape, padding: 16 },
   intro: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 8, borderRadius: raio.md, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda },
   introIcone: { width: 42, height: 42, borderRadius: raio.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: cores.azulClaro },
   introTitulo: { color: cores.texto, fontSize: fonte.media, fontWeight: '900' },

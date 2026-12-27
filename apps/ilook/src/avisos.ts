@@ -67,10 +67,10 @@ export async function ligarNotificacoes(): Promise<{ situacao: SituacaoPush; err
 }
 
 /** Ao sair da conta: este celular para de receber os pedidos da loja. */
-export async function desligarNotificacoes() {
+export async function desligarNotificacoes(jaRemovido = false) {
   const token = await lerValor(CHAVE_TOKEN);
   if (!token) return;
-  await api.removerAparelho(token).catch(() => {});
+  if (!jaRemovido) await api.removerAparelho(token).catch(() => {});
   await salvarValor(CHAVE_TOKEN, null);
 }
 

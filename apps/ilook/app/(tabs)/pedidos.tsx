@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatarReais, INFO_STATUS, statusFinal } from '@ilook/shared';
 import type { StatusPedido } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { listarPedidos } from '../../src/api';
 import type { Pedido } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
@@ -75,8 +76,8 @@ const estilos = StyleSheet.create({
   titulo: { color: cores.texto, fontSize: fonte.titulo + 2, fontWeight: '900' },
   subtitulo: { color: cores.textoSuave, marginTop: 4, marginBottom: 14 },
   filtros: { gap: 8, paddingBottom: 14 },
-  filtro: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, borderRadius: raio.pilula, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda, paddingHorizontal: 13 },
-  filtroAtivo: { backgroundColor: cores.azul, borderColor: cores.azul },
+  filtro: { ...vidro.claro, flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, borderRadius: raio.pilula, paddingHorizontal: 13 },
+  filtroAtivo: vidro.escuro,
   filtroTexto: { color: cores.texto, fontSize: fonte.pequena + 1, fontWeight: '700' },
   filtroTextoAtivo: { color: cores.branco },
   contagem: { fontSize: fonte.pequena, color: cores.textoSuave, fontWeight: '700' },

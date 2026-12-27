@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { carteiraEntregador, mensagemDeErro, solicitarSaqueEntregador } from '../../src/api';
 import { ListaEsqueleto, Surgir } from '../../src/animacao';
 import { Botao } from '../../src/componentes/Botao';
@@ -35,7 +36,7 @@ export default function Ganhos() {
   const valorCentavos=centavosDe(valorSaque);
   const valorAcimaDoSaldo=valorCentavos>dados.disponivelCentavos;
   async function sacar() {
-    if (!dados || valorCentavos < 100 || valorCentavos > dados.disponivelCentavos) return;
+    if (!dados?.saquesHabilitados || valorCentavos < 100 || valorCentavos > dados.disponivelCentavos) return;
     setErroAcao(''); setOcupado(true);
     try { await solicitarSaqueEntregador(valorCentavos); setConfirmarSaque(false); setValorSaque(''); await recarregar(); }
     catch(e) { setErroAcao(mensagemDeErro(e)); }
@@ -43,12 +44,16 @@ export default function Ganhos() {
   }
   return (
     <ScrollView style={{ flex:1,backgroundColor:cores.fundo }} contentContainerStyle={{ padding:16,gap:12 }}>
-      <Surgir estilo={[s.saldo,{backgroundColor:cores.azulEscuro}]}>
+      <Surgir estilo={[s.saldo, vidro.escuro]}>
         <Text style={s.rotulo}>Saldo disponível</Text>
         <Text style={s.total}>{formatarReais(dados.disponivelCentavos)}</Text>
         <Text style={s.sub}>Ganhos de entregas confirmadas</Text>
-        <Campo rotulo="Valor do saque" valor={valorSaque} aoMudar={(v)=>setValorSaque(mascararValor(v))} teclado="decimal-pad" placeholder="0,00" dica={`Você pode sacar até ${formatarReais(dados.disponivelCentavos)}.`} erro={valorAcimaDoSaldo ? 'O valor supera o saldo disponível.' : undefined} />
+        {dados.saquesHabilitados ? <>
+        <View style={{backgroundColor:cores.branco,borderRadius:raio.md,paddingHorizontal:12,paddingTop:12}}>
+          <Campo rotulo="Valor do saque" valor={valorSaque} aoMudar={(v)=>setValorSaque(mascararValor(v))} teclado="decimal-pad" placeholder="0,00" dica={`Você pode sacar até ${formatarReais(dados.disponivelCentavos)}.`} erro={valorAcimaDoSaldo ? 'O valor supera o saldo disponível.' : undefined} />
+        </View>
         <Botao titulo="Solicitar saque via Pix" aoTocar={() => setConfirmarSaque(true)} carregando={ocupado} desativado={valorCentavos < 100 || valorAcimaDoSaldo || !dados.chavePixValidada} estilo={{marginTop:6}} />
+        </> : <Text style={s.sub}>Saques Pix indisponíveis no momento. Seu saldo continua na carteira.</Text>}
       </Surgir>
       {!dados.chavePixCadastrada && <Text style={s.alerta}>Cadastre sua chave Pix no perfil do entregador para receber saques.</Text>}
       {dados.chavePixCadastrada && !dados.chavePixValidada && <Text style={s.alerta}>A chave Pix ainda precisa ser conferida pela equipe antes do primeiro saque.</Text>}

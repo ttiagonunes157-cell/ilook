@@ -5,6 +5,7 @@
 export type Ambiente = 'development' | 'test' | 'staging' | 'production';
 
 export type Config = {
+  recursos: { reservas: boolean; foto: boolean; feed: boolean; rewards: boolean; cashback: false };
   ambiente: Ambiente;
   porta: number;
   /** Vazio = banco PostgreSQL embutido (PGlite), gravado em pastaDadosLocais. Só para desenvolvimento. */
@@ -17,6 +18,7 @@ export type Config = {
   mpPayoutsWebhookUrl: string;
   /** Saques por Pix ficam desligados por padrão e só podem ser ativados em produção. */
   saquesPixHabilitados: boolean;
+  repassesAutomaticosHabilitados: boolean;
   /** URL pública da API para configurar callbacks dos repasses. */
   urlPublicaApi: string;
   urlRetornoAssinatura: string;
@@ -42,10 +44,12 @@ export type Config = {
   proxiesConfiaveis: number;
   /** Certificado (PEM) do PostgreSQL, quando a hospedagem usa um certificado próprio. */
   bancoCertificado: string;
-  /** Só para hospedagem que não tem certificado válido: conecta com TLS mas sem conferir o certificado. */
+  /** Exceção de homologação. Produção exige verificar o certificado. */
   bancoSemConferirCertificado: boolean;
   /** Chave do Google Maps (Geocoding + Routes). Vazia = taxa por distância só com pontos já conhecidos. */
   googleMapsChave: string;
+  googleClienteWeb: string;
+  googleClientesAndroid: string[];
   /** Aplicativo único do iLook no Melhor Envio; os tokens OAuth dos lojistas ficam cifrados no banco. */
   melhorEnvioClientId: string;
   melhorEnvioClientSecret: string;
@@ -64,6 +68,9 @@ function preenchida(v: string | undefined): string | undefined {
 }
 
 export function lerConfig(env: Record<string, string | undefined> = process.env): Config {
+  if (env.NODE_ENV && !['development','test','staging','production'].includes(env.NODE_ENV)) {
+    throw new Error('NODE_ENV inválido. Escolha development, test, staging ou production.');
+  }
   const ambiente = (env.NODE_ENV === 'production' ? 'production' : env.NODE_ENV === 'staging' ? 'staging' : env.NODE_ENV === 'test' ? 'test' : 'development') as Ambiente;
   const producao = ambiente === 'production';
   const homologacao = ambiente === 'staging';
@@ -71,7 +78,12 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
   const mpAccessToken = env.MERCADOPAGO_ACCESS_TOKEN ?? '';
   const mpFicticio = !ambienteSeguro && !mpAccessToken;
 
+  const ativo = (chave: string) => env[chave] === '1' || (ambiente === 'test' && env[chave] == null);
   const config: Config = {
+    recursos: {
+      reservas: ativo('ILOOK_RESERVAS'), foto: ativo('ILOOK_BUSCA_FOTO'),
+      feed: ativo('ILOOK_FEED'), rewards: ativo('ILOOK_REWARDS'), cashback: false,
+    },
     ambiente,
     porta: Number(env.PORT ?? 3333),
     databaseUrl: env.DATABASE_URL ?? '',
@@ -84,6 +96,7 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
       preenchida(env.MERCADOPAGO_PAYOUTS_WEBHOOK_URL) ??
       (preenchida(env.URL_PUBLICA_API) ? `${preenchida(env.URL_PUBLICA_API)!.replace(/\/+$/, '')}/webhooks/mercadopago/payouts` : ''),
     saquesPixHabilitados: env.SAQUES_PIX_HABILITADOS === '1',
+    repassesAutomaticosHabilitados: env.REPASSES_AUTOMATICOS_HABILITADOS === '1',
     urlPublicaApi: preenchida(env.URL_PUBLICA_API) ?? '',
     // URLs de retorno são destinos da aplicação (não webhooks); só usamos valores informados explicitamente.
     urlRetornoAssinatura: preenchida(env.URL_RETORNO_ASSINATURA) ?? '',
@@ -104,6 +117,8 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
     bancoCertificado: (preenchida(env.DATABASE_CA_CERT) ?? '').replace(/\\n/g, '\n'),
     bancoSemConferirCertificado: env.DATABASE_SSL_SEM_VERIFICAR === '1',
     googleMapsChave: preenchida(env.GOOGLE_MAPS_API_KEY) ?? '',
+    googleClienteWeb: preenchida(env.GOOGLE_OAUTH_WEB_CLIENT_ID) ?? '',
+    googleClientesAndroid: (env.GOOGLE_OAUTH_ANDROID_CLIENT_IDS ?? '').split(',').map(x=>x.trim()).filter(Boolean),
     melhorEnvioClientId: preenchida(env.MELHOR_ENVIO_CLIENT_ID) ?? '',
     melhorEnvioClientSecret: preenchida(env.MELHOR_ENVIO_CLIENT_SECRET) ?? '',
     melhorEnvioRedirectUri: preenchida(env.MELHOR_ENVIO_REDIRECT_URI) ?? '',
@@ -116,7 +131,23 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
       !config.databaseUrl && 'DATABASE_URL',
     ].filter(Boolean);
     if (producao) {
+      if (config.databaseUrl) {
+        let db: URL;
+        try { db = new URL(config.databaseUrl); }
+        catch { throw new Error('DATABASE_URL inválida. Confira a conexão PostgreSQL.'); }
+        // O driver também interpreta opções na URL. Não permitir que substituam a política do pool.
+        const modos = db.searchParams.getAll('sslmode');
+        const parametroInseguro = [...db.searchParams.keys()].some(k =>
+          /^(ssl|uselibpqcompat|host$)/i.test(k) && k !== 'sslmode');
+        if (!['postgres:', 'postgresql:'].includes(db.protocol) || !db.hostname ||
+            config.bancoSemConferirCertificado || parametroInseguro || modos.length > 1 ||
+            modos.some(m => !['require','verify-full'].includes(m)) ||
+            (modos.length && !/[?&]sslmode=(require|verify-full)(&|$)/.test(config.databaseUrl))) {
+          throw new Error('Produção exige TLS com verificação do certificado PostgreSQL. Confira DATABASE_URL e DATABASE_CA_CERT.');
+        }
+      }
       if (!config.mpAccessToken) faltando.push('MERCADOPAGO_ACCESS_TOKEN');
+      if (/^TEST-/i.test(config.mpAccessToken.trim())) throw new Error('MERCADOPAGO_ACCESS_TOKEN de teste não pode ser usado em produção.');
       if (!config.mpWebhookSecret) faltando.push('MERCADOPAGO_WEBHOOK_SECRET');
     }
     if (!config.chaveDados) faltando.push('CHAVE_DADOS');
@@ -159,6 +190,9 @@ export function lerConfig(env: Record<string, string | undefined> = process.env)
     }
   }
   if (!producao && config.saquesPixHabilitados) throw new Error('Saques Pix reais só podem ser habilitados em produção.');
+  if (config.repassesAutomaticosHabilitados && (!producao || !config.mpPayoutsAccessToken.trim())) {
+    throw new Error('REPASSES_AUTOMATICOS_HABILITADOS exige produção e credenciais autorizadas de Payouts.');
+  }
   if (!Number.isInteger(config.taxaPagamentoOnlineBps) || config.taxaPagamentoOnlineBps < 0 || config.taxaPagamentoOnlineBps > 10000) {
     throw new Error('TAXA_PAGAMENTO_ONLINE_BPS deve ser um inteiro entre 0 e 10000.');
   }

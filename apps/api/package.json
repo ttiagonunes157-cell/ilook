@@ -9,6 +9,8 @@
     "start": "tsx src/servidor.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "demo": "tsx test/demonstracao.ts",
+    "demo:verificar": "tsx test/demonstracao.ts --verificar",
     "semear": "tsx src/scripts/semear.ts",
     "geografia:atualizar": "tsx src/scripts/atualizar-municipios-ibge.ts",
     "tornar-admin": "tsx src/scripts/tornar-admin.ts",
@@ -22,7 +24,9 @@
     "@electric-sql/pglite": "^0.6.2",
     "@fastify/cors": "^11.4.3",
     "fastify": "^5.12.8",
+    "google-auth-library": "^11.4.1",
     "pg": "^8.23.1",
+    "sharp": "^0.35.6",
     "tsx": "^4.23.15"
   },
   "devDependencies": {

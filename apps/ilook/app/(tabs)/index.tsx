@@ -5,11 +5,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { CATEGORIAS_LOJA } from '@ilook/shared';
 import { cores, fonte, marca, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { enderecosSalvos, listarLojas } from '../../src/api';
 import type { Loja } from '../../src/api/tipos';
 import { AvisoDev } from '../../src/componentes/AvisoDev';
 import { Botao } from '../../src/componentes/Botao';
 import { CardCategoria } from '../../src/componentes/CardCategoria';
+import { AtalhoFoto } from '../../src/componentes/AtalhoFoto';
 import { CartaoLoja } from '../../src/componentes/CartaoLoja';
 import { ErroCarregar } from '../../src/componentes/Carregando';
 import { LogoMarca } from '../../src/componentes/LogoMarca';
@@ -74,10 +76,13 @@ export default function Inicio() {
           <View style={estilos.modos}>
             {(['LOCAL', 'NACIONAL'] as const).map((modo) => <Tocavel key={modo} accessibilityRole="button" disabled={!preferencia} accessibilityState={{ selected: modoBusca === modo, disabled: !preferencia }} onPress={() => { void mudarModo(modo); }} estilo={[estilos.modo, modoBusca === modo && estilos.modoAtivo, !preferencia && { opacity: 0.6 }]}><Text style={[estilos.modoTexto, modoBusca === modo && estilos.modoTextoAtivo]}>{modo === 'LOCAL' ? 'Minha cidade' : 'Brasil inteiro'}</Text></Tocavel>)}
           </View>
-          <Tocavel accessibilityRole="search" onPress={() => router.push('/buscar')} estilo={estilos.busca}>
-            <Ionicons name="search-outline" size={20} color={cores.azul} />
-            <Text style={estilos.buscaTexto}>Buscar lojas, roupas e mais</Text>
-          </Tocavel>
+          <View style={estilos.busca}>
+            <Tocavel accessibilityRole="search" onPress={() => router.push('/buscar')} estilo={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="search-outline" size={20} color={cores.azul} />
+              <Text numberOfLines={1} style={[estilos.buscaTexto, { flex: 1 }]}>Buscar lojas, roupas e mais</Text>
+            </Tocavel>
+            <AtalhoFoto />
+          </View>
         </View>
 
         <AvisoDev />
@@ -155,25 +160,25 @@ export default function Inicio() {
 
 const estilos = StyleSheet.create({
   tela: { flex: 1, backgroundColor: cores.fundoSecundario },
-  topo: { paddingHorizontal: 18, paddingBottom: 16, backgroundColor: cores.branco, borderBottomWidth: 1, borderBottomColor: cores.borda, gap: 12 },
+  topo: { ...vidro.topo, paddingHorizontal: 18, paddingBottom: 16, gap: 12 },
   linhaTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  botaoIcone: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: cores.fundoSecundario },
+  botaoIcone: { ...vidro.claro, width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   localizacao: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
-  modos: { flexDirection: 'row', alignSelf: 'flex-start', gap: 6 },
-  modo: { borderRadius: raio.pilula, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: cores.fundoSecundario, borderWidth: 1, borderColor: cores.borda },
-  modoAtivo: { backgroundColor: cores.azulClaro, borderColor: cores.azulEletrico },
+  modos: { flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'flex-start', gap: 6 },
+  modo: { ...vidro.claro, borderRadius: raio.pilula, paddingHorizontal: 12, paddingVertical: 7 },
+  modoAtivo: vidro.escuro,
   modoTexto: { color: cores.textoSuave, fontSize: fonte.pequena + 1, fontWeight: '700' },
-  modoTextoAtivo: { color: cores.azul },
+  modoTextoAtivo: { color: cores.branco },
   rotuloLocal: { fontSize: 10, fontWeight: '800', letterSpacing: 0.7, color: cores.textoSuave },
   enderecoTexto: { fontSize: fonte.normal, fontWeight: '700', color: cores.texto, marginTop: 1 },
-  busca: { height: 48, borderRadius: raio.md, backgroundColor: cores.fundoSecundario, borderWidth: 1, borderColor: cores.borda, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  busca: { ...vidro.busca, height: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   buscaTexto: { fontSize: fonte.normal, color: cores.textoSuave },
   banner: { backgroundColor: cores.azul, borderRadius: raio.lg, marginHorizontal: 16, marginTop: 16, padding: 20, overflow: 'hidden', minHeight: 198, justifyContent: 'center' },
   bannerDecoracao: { position: 'absolute', right: -46, top: -54, width: 180, height: 180, borderRadius: 90, backgroundColor: cores.azulMedio, opacity: 0.85 },
   bannerSelo: { color: cores.azulSeloClaro, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   bannerTitulo: { color: cores.branco, fontSize: 26, lineHeight: 31, fontWeight: '800', marginTop: 7 },
   bannerTexto: { color: cores.azulTextoClaro, fontSize: fonte.pequena + 1, marginTop: 5, maxWidth: '74%' },
-  bannerBotao: { alignSelf: 'flex-start', backgroundColor: cores.branco, marginTop: 14, minHeight: 42 },
+  bannerBotao: { alignSelf: 'flex-start', marginTop: 14, minHeight: 42 },
   bannerIcone: { position: 'absolute', right: 22, bottom: 22, opacity: 0.8 },
   secaoTopo: { marginTop: 24, marginBottom: 10, paddingHorizontal: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   tituloSecao: { color: cores.texto, fontSize: fonte.media + 1, fontWeight: '800' },
@@ -182,8 +187,8 @@ const estilos = StyleSheet.create({
   verTudoTexto: { color: cores.azulEletrico, fontWeight: '700', fontSize: fonte.pequena + 1 },
   categorias: { paddingHorizontal: 14, gap: 6 },
   filtros: { paddingHorizontal: 16, gap: 8 },
-  filtro: { height: 38, flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: raio.pilula, borderWidth: 1, borderColor: cores.borda, paddingHorizontal: 13, backgroundColor: cores.branco },
-  filtroAtivo: { backgroundColor: cores.azul, borderColor: cores.azul },
+  filtro: { ...vidro.claro, height: 38, flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: raio.pilula, paddingHorizontal: 13 },
+  filtroAtivo: vidro.escuro,
   filtroTexto: { color: cores.texto, fontSize: fonte.pequena + 1, fontWeight: '600' },
   filtroTextoAtivo: { color: cores.branco },
   limpar: { padding: 5 },

@@ -50,7 +50,8 @@ export class MapasGoogle implements ServicoMapas {
     url.searchParams.set('region', 'br');
     url.searchParams.set('language', 'pt-BR');
     url.searchParams.set('key', this.chave);
-    const r = await this.buscar(url, { signal: AbortSignal.timeout(5000) });
+    const r = await this.buscar(url, { signal: AbortSignal.timeout(5000), redirect:'error' });
+    if(!r.ok) return null;
     const d = (await r.json().catch(() => null)) as { status?: string; results?: { geometry?: { location?: { lat: number; lng: number } } }[] } | null;
     const local = d?.status === 'OK' ? d.results?.[0]?.geometry?.location : undefined;
     return local && coordenadaValida(local) ? { lat: local.lat, lng: local.lng } : null;
@@ -60,7 +61,7 @@ export class MapasGoogle implements ServicoMapas {
     const ponto = (c: Coordenada) => ({ location: { latLng: { latitude: c.lat, longitude: c.lng } } });
     try {
       const r = await this.buscar('https://routes.googleapis.com/directions/v2:computeRoutes', {
-        method: 'POST',
+        method: 'POST',redirect:'error',
         headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': this.chave, 'X-Goog-FieldMask': 'routes.distanceMeters' },
         body: JSON.stringify({ origin: ponto(origem), destination: ponto(destino), travelMode: 'DRIVE' }),
         signal: AbortSignal.timeout(5000),
@@ -79,13 +80,13 @@ export class MapasGoogle implements ServicoMapas {
     const ponto=(c:Coordenada)=>({location:{latLng:{latitude:c.lat,longitude:c.lng}}});
     try{
       const r=await this.buscar('https://routes.googleapis.com/directions/v2:computeRoutes',{
-        method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':this.chave,'X-Goog-FieldMask':'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline'},
+        method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Goog-Api-Key':this.chave,'X-Goog-FieldMask':'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline'},
         body:JSON.stringify({origin:ponto(origem),destination:ponto(destino),travelMode:veiculo==='BICICLETA'?'BICYCLE':veiculo==='MOTO'?'TWO_WHEELER':'DRIVE'}),signal:AbortSignal.timeout(8000),
       });
       const d=(await r.json().catch(()=>null)) as {routes?:{distanceMeters?:number;duration?:string;polyline?:{encodedPolyline?:string}}[]}|null;
       const rota=d?.routes?.[0];
       const segundos=rota?.duration?Number.parseFloat(rota.duration.replace(/s$/,'')):NaN;
-      if(!r.ok||typeof rota?.distanceMeters!=='number'||!Number.isFinite(segundos)||!rota.polyline?.encodedPolyline)return null;
+      if(!r.ok||typeof rota?.distanceMeters!=='number'||!Number.isFinite(rota.distanceMeters)||rota.distanceMeters<0||!Number.isFinite(segundos)||segundos<0||!rota.polyline?.encodedPolyline)return null;
       return {metros:rota.distanceMeters,segundos,polyline:rota.polyline.encodedPolyline};
     }catch{return null;}
   }

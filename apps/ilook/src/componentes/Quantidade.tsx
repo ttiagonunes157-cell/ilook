@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from './Vidro';
 import { Pulsar, Tocavel } from '../animacao';
 
 export function Quantidade({ valor, aoMudar, minimo = 0 }: { valor: number; aoMudar: (n: number) => void; minimo?: number }) {
@@ -35,7 +36,7 @@ export function Quantidade({ valor, aoMudar, minimo = 0 }: { valor: number; aoMu
 }
 
 const estilos = StyleSheet.create({
-  linha: { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: cores.borda, borderRadius: raio.md },
+  linha: { ...vidro.claro, flexDirection: 'row', alignItems: 'center', borderRadius: raio.md },
   botao: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   sinal: { fontSize: 22, color: cores.azul, fontWeight: '700' },
   numero: { minWidth: 28, textAlign: 'center', fontSize: fonte.media, fontWeight: '700', color: cores.texto },

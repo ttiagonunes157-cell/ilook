@@ -10,7 +10,8 @@ export default function Sobre() {
     <View style={estilos.marca}><LogoMarca slogan /></View>
     <View style={estilos.card}><Text style={estilos.titulo}>Moda local ao seu alcance</Text><Text style={estilos.texto}>O iLook conecta pessoas às lojas da cidade. Você pode conhecer produtos, consultar opções de entrega ou retirada e acompanhar seus pedidos pelo aplicativo.</Text></View>
     <View style={estilos.card}><Linha icone="storefront-outline" texto="Descubra lojas e produtos disponíveis no seu catálogo local."/><Linha icone="bag-check-outline" texto="Faça pedidos e acompanhe as atualizações registradas."/><Linha icone="shield-checkmark-outline" texto="Pague com as opções exibidas no checkout." ultimo/></View>
-    <Botao titulo="Termos de Uso e Privacidade" variante="secundario" aoTocar={() => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } })} />
+    <Botao titulo="Termos de Uso" variante="secundario" aoTocar={() => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } })} />
+    <Botao titulo="Política de Privacidade" variante="secundario" aoTocar={() => router.push({ pathname: '/termos', params: { doc: 'PRIVACIDADE' } })} />
     <Text style={estilos.versao}>{marca.nome} · Moda ao seu alcance</Text>
   </ScrollView>;
 }

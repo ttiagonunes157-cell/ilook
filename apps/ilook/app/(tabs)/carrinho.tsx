@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import { obterLoja } from '../../src/api';
 import type { Loja } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
@@ -137,7 +138,7 @@ const estilos = StyleSheet.create({
   totalRotulo: { color: cores.texto, fontSize: fonte.media, fontWeight: '800' },
   totalValor: { color: cores.azul, fontSize: fonte.media, fontWeight: '900' },
   totalEstimado: { fontSize: fonte.pequena + 1, textAlign: 'right', flexShrink: 1 },
-  rodape: { padding: 12, paddingHorizontal: 16, backgroundColor: cores.branco, borderTopWidth: 1, borderTopColor: cores.borda },
+  rodape: { ...vidro.rodape, padding: 12, paddingHorizontal: 16 },
   fechada: { color: cores.erro, fontSize: fonte.pequena + 1, textAlign: 'center', marginTop: 6 },
   vazio: { flex: 1, padding: 28, justifyContent: 'center', alignItems: 'center', backgroundColor: cores.fundo, gap: 10 },
   vazioIcone: { width: 76, height: 76, borderRadius: 38, backgroundColor: cores.azulClaro, justifyContent: 'center', alignItems: 'center' },

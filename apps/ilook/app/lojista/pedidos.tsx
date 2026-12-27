@@ -181,7 +181,7 @@ function CartaoPedido({ pedido: p, aoMudar }: { pedido: PedidoDaLoja; aoMudar: (
       {pagamentosFicticios && ETAPAS_DO_ENTREGADOR.includes(p.status) && (
         <View style={estilos.dev}>
           <Text style={estilos.devTexto}>
-            Teste (servidor de desenvolvimento): o app do entregador ainda não existe. Este botão faz o papel dele.
+            Use o iLook Entregador para testar a corrida completa. Os botões abaixo simulam as etapas sem um entregador.
           </Text>
           {p.status === 'ENTREGADOR_NO_DESTINO' && (
             <Campo rotulo="Código do cliente" valor={codigo} aoMudar={setCodigo} mascara={mascararCodigo} teclado="number-pad" />

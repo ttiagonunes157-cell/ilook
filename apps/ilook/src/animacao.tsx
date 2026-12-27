@@ -17,6 +17,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { cores, raio } from '@ilook/ui';
+import { vidro } from './componentes/Vidro';
 
 /** No celular a animação roda fora do JavaScript (mais lisa); no navegador não existe essa opção. */
 const NATIVO = Platform.OS !== 'web';
@@ -229,6 +230,6 @@ const estilos = StyleSheet.create({
     borderWidth: 1,
     borderColor: cores.borda,
   },
-  trilho: { height: 6, borderRadius: 3, backgroundColor: cores.azulClaro, overflow: 'hidden' },
-  barra: { height: 6, borderRadius: 3 },
+  trilho: { height: 8, borderRadius: 4, backgroundColor: cores.azulClaro, backgroundImage: vidro.claro.backgroundImage, overflow: 'hidden' },
+  barra: { height: 8, borderRadius: 4, backgroundImage: vidro.escuro.backgroundImage },
 });

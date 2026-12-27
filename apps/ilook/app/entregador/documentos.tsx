@@ -3,7 +3,7 @@ import { Alert, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { cores, fonte, raio } from '@ilook/ui';
 import { mensagemDeErro, documentosEntregador, enviarDocumentoEntregador } from '../../src/api';
-import { escolherFoto, FORMATOS, SemPermissao, type FotoEscolhida } from '../../src/fotos';
+import { escolherFoto, FORMATOS, SemPermissao, temCamera, type FotoEscolhida } from '../../src/fotos';
 import { Botao } from '../../src/componentes/Botao';
 import { useSessao } from '../../src/estado/sessao';
 
@@ -40,11 +40,12 @@ export default function DocumentosEntregador() {
   async function selecionar(tipo: Tipo, origem: 'camera'|'galeria') {
     setErro('');
     try {
-      const foto = await escolherFoto(origem, FORMATOS.produto);
+      const foto = await escolherFoto(origem, FORMATOS.documento);
       if (foto) setFotos((f) => ({ ...f, [tipo]: foto }));
     } catch (e) { setErro(e instanceof SemPermissao ? e.message : mensagemDeErro(e)); }
   }
   function perguntar(tipo: Tipo) {
+    if (!temCamera) return void selecionar(tipo,'galeria');
     Alert.alert(ROTULOS[tipo], 'Use uma imagem nítida, sem cortes e com boa iluminação.', [
       { text:'Tirar foto', onPress:() => void selecionar(tipo,'camera') },
       { text:'Escolher da galeria', onPress:() => void selecionar(tipo,'galeria') },
@@ -83,7 +84,7 @@ export default function DocumentosEntregador() {
               {atual?.situacao === 'APROVADO' ? 'Aprovado' : atual?.situacao === 'CORRECAO' ? `Precisa corrigir: ${atual.motivo ?? 'envie uma nova foto'}` : atual ? 'Em análise' : 'Ainda não enviado'}
             </Text>
           </View>
-          {foto && <Image source={{uri:foto.uri}} style={s.preview} />}
+          {foto && <Image source={{uri:foto.uri}} style={s.preview} resizeMode="contain" />}
           <Botao titulo={foto ? 'Trocar imagem' : atual?.situacao === 'CORRECAO' ? 'Corrigir' : 'Enviar foto'} variante="secundario" aoTocar={() => perguntar(tipo)} />
         </View>;
       })}

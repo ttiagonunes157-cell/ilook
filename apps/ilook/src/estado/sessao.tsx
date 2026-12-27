@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { DOCUMENTOS, type FormCliente, type FormEntregador, type FormLoja } from '@ilook/shared';
 import * as api from '../api';
 import type { Usuario } from '../api/tipos';
@@ -17,7 +18,9 @@ type Sessao = {
   cadastrarLojista: (f: FormLoja) => Promise<void>;
   cadastrarEntregador: (f: Partial<FormEntregador>) => Promise<void>;
   entrar: (email: string, senha: string) => Promise<void>;
+  entrarGoogle: (nonce:string,idToken:string)=>Promise<void>;
   sair: () => Promise<void>;
+  sairDeTodos: (senha: string) => Promise<void>;
   recarregar: () => Promise<void>;
   /** Aceita as versões atuais dos documentos pendentes. */
   aceitarPendentes: () => Promise<void>;
@@ -34,9 +37,23 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
 
   const guardar = useCallback(async (token: string | null, u: Usuario | null) => {
     api.definirToken(token);
+    if (!token) setUsuario(null);
     await salvarToken(token);
-    setUsuario(u);
+    if (token) setUsuario(u);
   }, []);
+
+  useEffect(() => api.aoPerderSessao(async () => {
+    await Promise.all([guardar(null,null), pararRastreamentoEmSegundoPlano(), desligarNotificacoes(true)]);
+  }), [guardar]);
+
+  useEffect(() => {
+    if (!usuario) return;
+    const assinatura = AppState.addEventListener('change', estado => {
+      // A API invalida o acesso em 401. Falha de transporte não comprova revogação.
+      if (estado === 'active') void api.eu().catch(() => undefined);
+    });
+    return () => assinatura.remove();
+  }, [usuario]);
 
   useEffect(() => {
     (async () => {
@@ -46,8 +63,9 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
         api.definirToken(token);
         try {
           setUsuario(await api.eu());
-        } catch (e) {
-          if (e instanceof api.ErroApi && e.status === 401) await guardar(null, null);
+        } catch {
+          // O 401 já encerrou a sessão. Preservar o login salvo se o servidor estiver offline.
+          setUsuario(null);
         }
       }
       setCarregando(false);
@@ -73,6 +91,10 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
         if (r.token) await guardar(r.token, r.usuario);
         else setUsuario(await api.eu());
       },
+      async entrarGoogle(nonce,idToken) {
+        const r=await api.chamar<{token:string;usuario:Usuario}>('POST','/google/confirmar',{finalidade:'entrar',nonce,idToken},null);
+        await guardar(r.token,r.usuario);
+      },
       async entrar(email, senha) {
         const r = await api.entrar(email, senha);
         await guardar(r.token, r.usuario);
@@ -91,6 +113,15 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
       },
       async recarregar() {
         setUsuario(await api.eu());
+      },
+      async sairDeTodos(senha) {
+        await api.sairDeTodos(senha);
+        try {
+          if (usuario?.entregador) await pararRastreamentoEmSegundoPlano();
+          await desligarNotificacoes(true);
+        } finally {
+          await guardar(null, null);
+        }
       },
       async aceitarPendentes() {
         const aceites = Object.fromEntries((usuario?.aceitesPendentes ?? []).map((id) => [id, DOCUMENTOS[id].versao]));

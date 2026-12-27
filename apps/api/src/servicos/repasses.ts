@@ -3,7 +3,7 @@ import { decifrar, decifrarRecebimento } from '../cofre';
 import type { Banco } from '../banco';
 import type { Config } from '../config';
 import { ErroMercadoPago } from '../mercadopago/cliente';
-import { ClientePayoutsHttp, type TipoChavePixPayout } from '../mercadopago/payouts';
+import { ClientePayoutsHttp, conferirPayout, type TipoChavePixPayout } from '../mercadopago/payouts';
 
 type ContextoRepasse = {
   banco: Banco;
@@ -34,13 +34,21 @@ type Fila = {
   descricao: string;
 };
 
-const SEM_CHARGEBACK = `not exists (select 1 from contestacoes_mp c where c.pedido_id = x.pedido_id and c.status = 'ABERTA')`;
+// Usado na listagem, no momento de assumir a fila e nas baixas manuais.
+// O alias x é sempre a linha de repasse ou de ganho da entrega.
+export const REPASSE_LIBERADO = `exists (
+  select 1 from pedidos pedido where pedido.id=x.pedido_id and not pedido.teste
+    and pedido.status='ENTREGUE' and pedido.pago_em is not null
+    and not exists (select 1 from contestacoes_mp c where c.pedido_id=pedido.id and c.status in ('ABERTA','LOJA_DESFAVORAVEL'))
+    and not exists (select 1 from estornos e where e.pedido_id=pedido.id)
+    and not exists (select 1 from rewards_estornos re where re.pedido_id=pedido.id)
+)`;
 
 const FILA_LOJAS: Fila = {
   tabela: 'repasses',
   coluna: 'id',
   juntar: 'join lojas l on l.id = x.loja_id',
-  condicao: `l.pix_validado_em is not null and l.recebimento->>'tipo' = 'PIX' and ${SEM_CHARGEBACK}`,
+  condicao: `l.situacao='APROVADA' and l.pix_validado_em is not null and l.recebimento->>'tipo' = 'PIX' and ${REPASSE_LIBERADO}`,
   campos: 'l.recebimento',
   chavePix: (x) => decifrarRecebimento<{ chave?: string; tipoChave?: string }>(x.recebimento),
   referencia: (id) => id,
@@ -52,7 +60,9 @@ const FILA_ENTREGADORES: Fila = {
   coluna: 'pedido_id',
   // A chave Pix do entregador é conferida (titular = CPF dele) na aprovação do cadastro.
   juntar: 'join entregadores e on e.id = x.entregador_id',
-  condicao: `e.situacao = 'APROVADO' and ${SEM_CHARGEBACK}`,
+  condicao: `e.situacao = 'APROVADO' and e.identidade_verificada_em is not null and e.chave_pix_validada_em is not null
+    and not exists (select 1 from carteira_entregador_lancamentos c where c.pedido_id=x.pedido_id and c.tipo='CREDITO_ENTREGA')
+    and ${REPASSE_LIBERADO}`,
   campos: 'e.chave_pix, e.tipo_chave_pix',
   chavePix: (x) => ({ chave: decifrar(x.chave_pix) as string, tipoChave: x.tipo_chave_pix }),
   referencia: (id) => `entregador_${id}`,
@@ -66,6 +76,8 @@ export async function processarFilaRepasses(ctx: ContextoRepasse) {
   if (!ctx.payouts) return;
   for (const fila of FILAS) {
     await atualizarPendentes(ctx, fila);
+    // Manter a conciliação dos envios anteriores quando a operação pausar novos Pix.
+    if (!ctx.config.repassesAutomaticosHabilitados) continue;
     const ids = await ctx.banco.query<{ id: string }>(
       `select x.${fila.coluna} as id from ${fila.tabela} x ${fila.juntar}
        where x.status = 'A_PAGAR' and x.tentar_depois <= now() and x.previsto_para <= current_date
@@ -146,31 +158,50 @@ async function consultarEAtualizar(ctx: ContextoRepasse, fila: Fila, id: string,
   const onde = `${fila.coluna} = $1`;
   try {
     const status = await ctx.payouts.obterTransacao(payoutId, transacaoId);
-    const sucesso = (status.status === 'success' && status.detalhe === 'accredited') || (status.status === 'processed' && status.detalhe === 'approved');
+    const [registro] = await ctx.banco.query(
+      `select valor_centavos from ${fila.tabela} where ${onde} and mp_payout_id=$2 and mp_transacao_id=$3`,
+      [id, payoutId, transacaoId],
+    );
+    if (!registro) return;
+    const sucesso = conferirPayout(status, payoutId, transacaoId, fila.referencia(id), Number(registro.valor_centavos));
     const falhaFinal = ['error', 'rejected', 'canceled'].includes(status.status);
-    if (sucesso) {
+    if (status.status === 'refunded' || status.detalhe === 'partially_refunded') {
+      await ctx.banco.query(
+        `update ${fila.tabela} set status='BLOQUEADO', erro='Devolução bancária. Conferir antes de novo repasse.',
+         tentar_depois=now()+interval '1 day', atualizado_em=now()
+         where ${onde} and mp_payout_id=$2 and mp_transacao_id=$3 and status in ('ENVIADO','PAGO','BLOQUEADO')`,
+        [id, payoutId, transacaoId],
+      );
+    } else if (sucesso) {
       await ctx.banco.query(
         `update ${fila.tabela} set status = 'PAGO', pago_em = coalesce(pago_em, now()), comprovante = $2,
-         erro = null, atualizado_em = now() where ${onde} and status in ('ENVIADO', 'BLOQUEADO')`,
-        [id, `${payoutId}/${transacaoId}`],
+         erro = null, atualizado_em = now() where ${onde} and mp_payout_id=$3 and mp_transacao_id=$4
+         and (status='ENVIADO' or (status='BLOQUEADO' and pago_em is null))`,
+        [id, `${payoutId}/${transacaoId}`, payoutId, transacaoId],
       );
     } else if (falhaFinal && status.detalhe === 'insufficient_funds') {
       await ctx.banco.query(
         `update ${fila.tabela} set status = 'A_PAGAR', mp_payout_id = null, mp_transacao_id = null, mp_idempotencia_key = null,
          erro = 'Saldo Payouts insuficiente; nova tentativa automática em 1 hora.', tentar_depois = now() + interval '1 hour',
-         atualizado_em = now() where ${onde} and status = 'ENVIADO'`,
-        [id],
+         atualizado_em = now() where ${onde} and mp_payout_id=$2 and mp_transacao_id=$3 and status = 'ENVIADO'`,
+        [id, payoutId, transacaoId],
       );
     } else if (falhaFinal) {
       await ctx.banco.query(
-        `update ${fila.tabela} set status = 'FALHOU', erro = $2, atualizado_em = now() where ${onde} and status in ('ENVIADO', 'BLOQUEADO')`,
-        [id, `${status.status}/${status.detalhe}`],
+        `update ${fila.tabela} set status = 'FALHOU', erro = $2, atualizado_em = now() where ${onde}
+         and mp_payout_id=$3 and mp_transacao_id=$4 and status in ('ENVIADO', 'BLOQUEADO') and pago_em is null`,
+        [id, `${status.status}/${status.detalhe}`, payoutId, transacaoId],
       );
     } else {
       await ctx.banco.query(`update ${fila.tabela} set tentar_depois = now() + interval '2 minutes' where ${onde} and status in ('ENVIADO', 'BLOQUEADO')`, [id]);
     }
   } catch (erro) {
-    ctx.log.warn({ erro, fila: fila.tabela, id }, 'não foi possível consultar o estado do repasse');
+    await ctx.banco.query(
+      `update ${fila.tabela} set tentar_depois=now()+interval '5 minutes', erro='Confirmação bancária pendente de conferência.'
+       where ${onde} and mp_payout_id=$2 and mp_transacao_id=$3 and status in ('ENVIADO','BLOQUEADO')`,
+      [id, payoutId, transacaoId],
+    );
+    ctx.log.warn({ fila: fila.tabela, id }, 'não foi possível conciliar os dados do repasse');
   }
 }
 

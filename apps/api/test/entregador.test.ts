@@ -3,62 +3,7 @@ import assert from 'node:assert/strict';
 import { cnhValida, aceitesAtuais } from '@ilook/shared';
 import { LOJISTA, admin, cliente, cpf, letras, lojaAberta, pedidoPago, subirApi, type Api } from './ajuda';
 
-/** Número de CNH válido (procura os 2 dígitos verificadores). */
-function cnh(n: number) {
-  const base = String(100000000 + n * 104729).slice(-9);
-  for (let d = 0; d < 100; d++) {
-    const c = base + String(d).padStart(2, '0');
-    if (cnhValida(c)) return c;
-  }
-  throw new Error('sem CNH');
-}
-
-const LOJA_LAT = -20.1446;
-const LOJA_LNG = -44.8912;
-
-function dadosEntregador(n: number) {
-  const c = cpf(300 + n);
-  return {
-    nome: `Entregador Sil${letras(n).toLowerCase()}`,
-    cpf: c,
-    nascimento: '10/10/1990',
-    celular: '(37) 99876-5432',
-    email: `entregador${n}@teste.com`,
-    senha: 'abc12345',
-    confirmacao: 'abc12345',
-    veiculo: 'MOTO',
-    placa: 'ABC1D23',
-    cnh: cnh(n),
-    categoriaCnh: 'A',
-    primeiraHabilitacao: '01/01/2015',
-    chavePix: c,
-    declaracao: true,
-    aceites: aceitesAtuais('ENTREGADOR'),
-  };
-}
-
-/** Entregador aprovado, disponível e parado perto da loja. */
-async function entregadorPronto(api: Api, tokenAdmin: string, n: number, posicao = { lat: LOJA_LAT + 0.005, lng: LOJA_LNG }) {
-  const { chamar } = api;
-  const r = await chamar('POST', '/contas/entregador', undefined, dadosEntregador(n));
-  assert.equal(r.status, 201, JSON.stringify(r.json));
-  const token = r.json.token as string;
-  assert.equal(r.json.usuario.entregador.situacao, 'EM_ANALISE');
-  assert.equal((await chamar('PATCH', '/entregador/eu', token, { disponivel: true })).status, 409, 'sem aprovação não fica disponível');
-  const id = r.json.usuario.entregador.id as string;
-  const tipos = ['IDENTIDADE_FRENTE','IDENTIDADE_VERSO','SELFIE','COMPROVANTE_ENDERECO','CNH_FRENTE','CRLV','CURSO_MOTOFRETE'];
-  for (const tipo of tipos) {
-    assert.equal((await chamar('POST','/entregador/documentos',token,{tipo,mime:'image/jpeg',imagemBase64:'A'.repeat(160)})).status,201,`envia ${tipo}`);
-    assert.equal((await chamar('PATCH',`/admin/entregadores/${id}/documentos/${tipo}`,tokenAdmin,{decisao:'APROVADO'})).status,200,`revisa ${tipo}`);
-  }
-  const aprovado = await chamar('POST', `/admin/entregadores/${id}/decisao`, tokenAdmin, { decisao: 'APROVADO' });
-  assert.equal(aprovado.status, 200, JSON.stringify(aprovado.json));
-  assert.equal((await chamar('PATCH', '/entregador/eu', token, { disponivel: true })).status,409,'ficar online requer consentimento de localização');
-  assert.equal((await chamar('POST','/entregador/localizacao/consentimento',token,{aceito:true})).status,200);
-  assert.equal((await chamar('PATCH', '/entregador/eu', token, { disponivel: true })).json.disponivel, true);
-  assert.equal((await chamar('PUT', '/entregador/posicao', token, posicao)).status, 204);
-  return token;
-}
+import { dadosEntregador, entregadorPronto, LOJA_LAT, LOJA_LNG } from './entregador-fixture';
 
 async function codigoRetiradaDaLoja(api: Api, tokenLoja: string, pedidoId: string) {
   const lista = await api.chamar('GET','/minha-loja/pedidos',tokenLoja);
@@ -119,6 +64,9 @@ test('entregador: cadastro, aprovação, oferta em rodadas, coleta, entrega com 
   const [quem, outro] = ra.status === 200 ? [ana, beto] : [beto, ana];
   let corrida = (ra.status === 200 ? ra : rb).json;
   assert.equal(corrida.status, 'ENTREGADOR_A_CAMINHO');
+  const tentativaSaida = await chamar('POST', '/sessoes/encerrar-todas', quem, { senha: dadosEntregador(quem === ana ? 1 : 2).senha });
+  assert.equal(tentativaSaida.status, 409, 'não interrompe uma entrega com logout global');
+  assert.equal((await chamar('GET','/eu',quem)).status,200);
   assert.equal(corrida.destino.logradouro, undefined);
   assert.equal((await chamar('GET', '/entregador/ofertas', outro)).json.length, 0, 'a corrida sumiu para o outro');
 
@@ -201,6 +149,9 @@ test('OTP pode ser renovado somente pelo cliente ou loja e cada PIN antigo perde
   assert.equal((await chamar('POST',`/entregador/corrida/${pedido.id}/coleta`,entregador,{codigo:pinOriginal})).status,409,'PIN de retirada anterior é inválido');
   assert.equal((await chamar('POST',`/entregador/corrida/${pedido.id}/coleta`,entregador,{codigo:pinRenovado})).status,200);
   assert.equal((await chamar('POST','/entregador/localizacao/consentimento',entregador,{aceito:false})).status,200,'o entregador pode parar de compartilhar mesmo durante uma corrida');
+  const cadastroRevogado = (await chamar('GET','/entregador/eu',entregador)).json;
+  assert.equal(cadastroRevogado.localizacaoConsentida, false);
+  assert.equal(cadastroRevogado.temPosicao, false);
   assert.equal((await chamar('PUT','/entregador/posicao',entregador,{lat:LOJA_LAT,lng:LOJA_LNG})).status,409,'pontos seguintes deixam de ser aceitos após revogação');
   assert.equal((await chamar('POST',`/entregador/corrida/${pedido.id}/status`,entregador,{para:'ENTREGADOR_NO_DESTINO'})).status,200);
   await banco.query("update pedidos set codigo_entrega_gerado_em=now()-interval '10 minutes' where id=$1",[pedido.id]);
@@ -304,6 +255,7 @@ test('entregador: cadastro recusa dados errados, CPF repetido e chave Pix de out
 
 /** Mercado Pago Payouts de mentira: guarda as transferências; a primeira chamada pode falhar (erro 500). */
 class PayoutsDeTeste {
+  resposta: Record<string,unknown> = {};
   transferencias: { repasseId: string; valorCentavos: number; chavePix: string; tipoChave: string; descricao?: string }[] = [];
   falharUmaVez = true;
   async criarTransferenciaPix(e: any) {
@@ -316,7 +268,9 @@ class PayoutsDeTeste {
     return { payoutId: `PO${this.transferencias.length}`, transacaoId: `TX${this.transferencias.length}` };
   }
   async obterTransacao(payoutId: string, transacaoId: string) {
-    return { id: transacaoId, payoutId, status: 'success', detalhe: 'accredited' };
+    const envio = this.transferencias[Number(transacaoId.slice(2))-1];
+    return { id: transacaoId, payoutId, status: 'success', detalhe: 'accredited', moeda:'BRL',
+      valorCentavos:envio.valorCentavos, referencia:envio.repasseId, ...this.resposta };
   }
 }
 
@@ -327,6 +281,9 @@ test('Payouts: repasse da loja e saque Pix do entregador são separados, idempot
   const { chamar, banco } = api;
   const { tokenAdmin, loja, pedido } = await pedidoChamandoEntregador(api);
   const ent = await entregadorPronto(api, tokenAdmin, 6);
+  api.config.repassesAutomaticosHabilitados = true;
+  const excluirEntregador = () => chamar('POST','/contas/excluir',ent,{senha:dadosEntregador(6).senha});
+  const excluirLoja = () => chamar('POST','/contas/excluir',loja.tokenLoja,{senha:LOJISTA.senha});
   await banco.query(`update pedidos set chamado_em = now() - interval '70 seconds' where id = $1`, [pedido.id]);
   assert.equal((await chamar('POST', `/entregador/ofertas/${pedido.id}/aceitar`, ent)).status, 200);
   for (const para of ['ENTREGADOR_NA_LOJA']) {
@@ -342,23 +299,72 @@ test('Payouts: repasse da loja e saque Pix do entregador são separados, idempot
   let e = await estado();
   assert.equal(e.loja.status,'A_PAGAR');
   assert.equal(e.entregador.status,'CARTEIRA');
+  const financeiro = async () => (await chamar('GET','/minha-loja/financeiro',loja.tokenLoja)).json;
+  const inicial = await financeiro();
+  assert.equal(inicial.recebidoCentavos,0);
+  assert.ok(inicial.aReceberCentavos>0);
+  assert.equal((await chamar('POST', '/admin/repasses/'+inicial.repasses[0].id+'/pago',tokenAdmin,
+    {comprovante:'nao-duplicar'})).status,409,'tentativa externa pendente impede baixa manual');
 
   const { processarFilaRepasses } = await import('../src/servicos/repasses');
   const ctx = { banco, payouts: payouts as any, config: api.config, log: { info() {}, warn() {}, error() {} } };
   await banco.query(`update repasses set tentar_depois = now() where pedido_id = $1`, [pedido.id]);
+  api.config.repassesAutomaticosHabilitados = false;
+  await processarFilaRepasses(ctx);
+  assert.equal(payouts.transferencias.length,0,'pausar repasses impede nova tentativa');
+  api.config.repassesAutomaticosHabilitados = true;
   await processarFilaRepasses(ctx);
   e = await estado();
+  assert.equal((await excluirLoja()).status,409,'um repasse enviado ainda não foi liquidado');
+  assert.match((await excluirEntregador()).json.erro,/saldo na carteira/);
   assert.ok(['ENVIADO', 'PAGO'].includes(e.loja.status), JSON.stringify(e));
   assert.equal(e.entregador.status,'CARTEIRA','não envia automaticamente o saldo do entregador');
   assert.equal(payouts.transferencias.length,1,'a fila paga somente o repasse da loja');
   const paraLoja = payouts.transferencias[0];
   assert.equal(paraLoja.descricao, 'Repasse loja Ilook');
+  assert.equal(paraLoja.valorCentavos,inicial.aReceberCentavos);
+  const callbackLoja=()=>chamar('POST','/webhooks/mercadopago/payouts',undefined,{payout:{id:'PO1'},id:'TX1'});
+  for (const resposta of [{status:'processed',detalhe:'approved'}, {detalhe:'in_progress'},
+    {valorCentavos:1}, {referencia:'outra-loja'}, {moeda:'USD'}, {id:'outra-transacao'}, {payoutId:'outro-lote'}]) {
+    payouts.resposta=resposta;
+    await callbackLoja();
+    const pendente=await financeiro();
+    assert.equal(pendente.recebidoCentavos,0);
+    assert.equal(pendente.repasses[0].status,'ENVIADO');
+    assert.equal(pendente.repasses[0].pagoEm,null);
+  }
+  payouts.resposta={};
+  api.config.repassesAutomaticosHabilitados = false;
+  await banco.query('update repasses set tentar_depois=now() where pedido_id=$1',[pedido.id]);
+  await processarFilaRepasses(ctx);
+  assert.equal((await estado()).loja.status,'PAGO','conciliação mesmo com novos repasses pausados');
+  await callbackLoja();
+  await callbackLoja();
+  const creditado=await financeiro();
+  assert.equal(creditado.recebidoCentavos,paraLoja.valorCentavos);
+  assert.equal(creditado.aReceberCentavos,0);
+  assert.equal(creditado.repasses[0].confirmacao,'PAYOUTS');
+  assert.equal(creditado.repasses[0].transacaoPix,'TX1');
+  assert.ok(creditado.repasses[0].pagoEm);
 
+  assert.equal((await chamar('GET','/entregador/carteira',ent)).json.saquesHabilitados,false);
+  assert.equal((await chamar('POST','/entregador/saques',ent,{valorCentavos:1000})).status,409);
+  assert.equal((await chamar('GET','/entregador/carteira',ent)).json.disponivelCentavos,1000);
   api.config.saquesPixHabilitados=true; // Ativa apenas com o provedor falso desta suíte.
+  assert.equal((await chamar('GET','/entregador/carteira',ent)).json.saquesHabilitados,true);
   const solicitado=await chamar('POST','/entregador/saques',ent,{valorCentavos:1000});
   assert.equal(solicitado.status,201,JSON.stringify(solicitado.json));
+  assert.match((await excluirEntregador()).json.erro,/saque em andamento/);
   const { processarFila: processarFilaSaques } = await import('../src/servicos/saques');
   const ctxSaque={...ctx,config:api.config};
+  // Um pedido de saque aprovado pode perder a validação antes da execução da fila.
+  const [titular]=await banco.query('select entregador_id from saques_entregador where id=$1',[solicitado.json.id]);
+  await banco.query('update entregadores set chave_pix_validada_em=null where id=$1',[titular.entregador_id]);
+  await processarFilaSaques(ctxSaque);
+  assert.equal(payouts.transferencias.length,1,'não enviar saque após perda da validação da chave');
+  assert.equal((await banco.query('select status from saques_entregador where id=$1',[solicitado.json.id]))[0].status,'SOLICITADO');
+  await banco.query('update entregadores set chave_pix_validada_em=now() where id=$1',[titular.entregador_id]);
+  await banco.query('update saques_entregador set tentar_depois=now() where id=$1',[solicitado.json.id]);
   await processarFilaSaques(ctxSaque);
   const [{mp_payout_id,mp_transacao_id}] = await banco.query('select mp_payout_id,mp_transacao_id from saques_entregador where id=$1',[solicitado.json.id]);
   assert.equal(payouts.transferencias.length,2,'um Pix solicitado pelo entregador');
@@ -367,6 +373,11 @@ test('Payouts: repasse da loja e saque Pix do entregador são separados, idempot
   assert.equal(transferencia.chavePix,dadosEntregador(6).cpf);
   assert.equal(transferencia.tipoChave,'CPF');
   assert.equal(transferencia.descricao,'Saque iLook Entregador');
+  assert.equal((await excluirEntregador()).status,409);
+  api.config.saquesPixHabilitados=false;
+  await banco.query('update saques_entregador set tentar_depois=now() where id=$1',[solicitado.json.id]);
+  await processarFilaSaques(ctxSaque);
+  assert.equal((await banco.query('select status from saques_entregador where id=$1',[solicitado.json.id]))[0].status,'PAGO');
 
   // Callback é conferido por consulta autenticada ao provedor; repetição não duplica transferência.
   const aviso = await chamar('POST', '/webhooks/mercadopago/payouts', undefined, { payout: { id: mp_payout_id }, id: mp_transacao_id });
@@ -378,7 +389,14 @@ test('Payouts: repasse da loja e saque Pix do entregador são separados, idempot
   assert.equal(payouts.transferencias.length, 2, 'confirmar não manda dinheiro de novo');
   assert.equal((await banco.query('select status from saques_entregador where id=$1',[solicitado.json.id]))[0].status,'PAGO');
   assert.equal(e.loja.status, 'PAGO');
-  assert.equal((await chamar('GET', '/entregador/carteira', ent)).json.disponivelCentavos,0);
+  payouts.resposta={status:'refunded',detalhe:'refunded'};
+  await callbackLoja();
+  assert.equal((await financeiro()).recebidoCentavos,0);
+  assert.equal((await financeiro()).repasses[0].status,'BLOQUEADO');
+  assert.equal((await excluirLoja()).status,409);
+  assert.equal((await excluirEntregador()).status,204,'histórico pago com saldo zerado permite exclusão');
+  assert.equal((await chamar('GET','/eu',ent)).status,401);
+  assert.equal(payouts.transferencias.length,2);
   // Aviso inventado é ignorado (não consulta nada).
   assert.equal((await chamar('POST', '/webhooks/mercadopago/payouts', undefined, { payout: { id: 'PO999' }, id: 'TX999' })).json.resultado, 'ignorada');
 });

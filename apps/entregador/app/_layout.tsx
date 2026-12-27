@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { cores } from '@ilook/ui';
+import { FundoCabecalho } from '../../ilook/src/componentes/Vidro';
 import { SessaoProvider, useSessao } from '../../ilook/src/estado/sessao';
 import { ouvirNotificacoesComDados } from '../../ilook/src/avisos';
 import '../../ilook/src/entregador/localizacao';
@@ -14,7 +15,8 @@ export default function Layout() {
       <OuvirPushEntregador />
       <StatusBar style="dark" />
       <Stack screenOptions={{
-        headerStyle: { backgroundColor: cores.branco },
+        headerBackground: FundoCabecalho,
+        headerShadowVisible: false,
         headerTintColor: cores.azul,
         headerTitleStyle: { fontWeight: '800', color: cores.azul },
         contentStyle: { backgroundColor: cores.fundoSecundario },

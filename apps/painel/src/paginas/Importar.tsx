@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
-import { chaveDeArquivo, chaveDeProduto, formatarReais, LIMITE_IMPORTACAO, lerPlanilhaProdutos, modeloPlanilhaProdutos } from '@ilook/shared';
+import { chaveDeArquivo, chaveDeProduto, formatarReais, LIMITE_IMPORTACAO, lerPlanilhaProdutos, modeloPlanilhaProdutos, prepararImportacao } from '@ilook/shared';
 import { api, ErroApi } from '../api';
 import { usePainel } from '../dados';
+import { cabecalhoPlanilha, type CampoPlanilha } from '@ilook/shared';
+import { lerCsv, lerXlsx } from '../xlsx';
 
 type Previa = { criar: number; atualizar: number; erros: { indice: number; erro: string }[]; acoes: ('CRIAR' | 'ATUALIZAR' | 'ERRO')[] };
 type MeuProduto = { id: string; nome: string; codigo: string; fotoUrl: string | null };
 
 const ROTULO_ACAO = { CRIAR: 'Novo', ATUALIZAR: 'Atualiza', ERRO: 'Erro' } as const;
-const ROTULO_CAMPO: Record<string, string> = { codigo: 'Código', nome: 'Nome', preco: 'Preço', descricao: 'Descrição', opcoes: 'Tamanhos/cores', disponivel: 'Estoque' };
+const ROTULO_CAMPO: Record<string, string> = { codigo: 'Código', nome: 'Nome', preco: 'Preço', descricao: 'Descrição', opcoes: 'Tamanho ou opção', cor:'Cor', disponivel: 'Estoque' };
 
 /**
  * Lojas grandes: cadastrar o estoque de uma vez. 1) Colar a planilha (ou mandar CSV) e importar;
@@ -21,10 +23,12 @@ export function Importar() {
   const [erro, setErro] = useState('');
   const [feito, setFeito] = useState('');
 
-  const planilha = useMemo(() => (texto.trim() ? lerPlanilhaProdutos(texto) : null), [texto]);
-  const paraEnviar = (planilha?.produtos ?? [])
-    .filter((p) => !p.erro)
-    .map((p) => ({ codigo: p.codigo, nome: p.nome, precoCentavos: p.precoCentavos, descricao: p.descricao, variacoes: p.variacoes, disponivel: p.disponivel, estoqueControlado: p.estoqueControlado ?? false, estoque: p.estoque ?? null, estoqueVariacoes: p.estoqueVariacoes ?? {} }));
+  const [mapa,mapear]=useState<Partial<Record<CampoPlanilha,number>>>({});
+  const cabecalho=useMemo(()=>cabecalhoPlanilha(texto),[texto]);
+  const planilha = useMemo(() => (texto.trim() ? lerPlanilhaProdutos(texto,mapa) : null), [texto,mapa]);
+  const paraEnviar = planilha ? prepararImportacao(planilha) : [];
+  let proximoIndice = 0;
+  const indicesEnvio = planilha?.produtos.map(p => p.erro ? -1 : proximoIndice++);
 
   const falha = (e: unknown) => setErro(e instanceof ErroApi ? e.message : 'Sem conexão com o servidor. Tente de novo.');
 
@@ -68,12 +72,24 @@ export function Importar() {
 
   async function lerArquivo(arquivo: File | undefined) {
     if (!arquivo) return;
-    if (/\.(xlsx|xls)$/i.test(arquivo.name)) {
+    setTexto('');mapear({});setFeito('');
+    setPrevia(null);
+    setErro('');
+    if (arquivo.size > 2_000_000) {
+      setErro('Divida o arquivo em lotes de até 2 MB e mil produtos.');
+      return;
+    }
+    if (/\.xls$/i.test(arquivo.name)) {
       setErro('Arquivo do Excel: abra a planilha, selecione as colunas, copie (Ctrl+C) e cole aqui. Ou salve como CSV.');
       return;
     }
-    setPrevia(null);
-    setTexto(await arquivo.text());
+    setOcupado(true);
+    try {
+      const bytes=new Uint8Array(await arquivo.arrayBuffer());
+      setTexto(/\.xlsx$/i.test(arquivo.name)?lerXlsx(bytes):lerCsv(bytes));
+    }
+    catch { setErro('Confira o arquivo. Use CSV ou XLSX de uma aba visível, sem fórmulas, células mescladas ou macros. Limite de 2 MB.'); }
+    finally{setOcupado(false);}
   }
 
   const errosLocais = (planilha?.produtos ?? []).filter((p) => p.erro);
@@ -92,18 +108,28 @@ export function Importar() {
         <p className="pequeno suave">
           No Excel ou no Google Planilhas, selecione as colunas (com o cabeçalho), copie (Ctrl+C) e cole aqui (Ctrl+V). Precisa ter
           pelo menos <strong>nome</strong> e <strong>preço</strong>. Também entendemos código (SKU), descrição, tamanhos ou cores e
-          estoque. Linhas da mesma peça em tamanhos diferentes viram <strong>um produto só</strong>, com uma foto para todos.
+          estoque. Repita o mesmo código, nome e preço em uma linha por opção, incluindo as esgotadas com saldo zero.
+          Sem quantidades, a grade e o saldo já controlados serão preservados.
         </p>
         <div className="acoes" style={{ margin: '10px 0' }}>
           <button className="botao secundario pequeno" type="button" onClick={baixarModelo}>
             Baixar planilha modelo
           </button>
           <label className="botao secundario pequeno">
-            Escolher arquivo CSV
-            <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls" hidden onChange={(e) => lerArquivo(e.target.files?.[0])} />
+            Escolher CSV ou Excel (.xlsx)
+            <input type="file" accept=".csv,.txt,.tsv,.xlsx" hidden disabled={ocupado} onChange={(e) => {void lerArquivo(e.target.files?.[0]); e.target.value='';}} />
           </label>
         </div>
         <textarea
+          onPaste={(e) => {
+            if (e.clipboardData.getData('text').length + texto.length -
+                (e.currentTarget.selectionEnd - e.currentTarget.selectionStart) > 2_000_000) {
+              e.preventDefault();
+              setPrevia(null);
+              setErro('O texto é grande demais. Cole até 2 milhões de caracteres por vez.');
+            }
+          }}
+          disabled={ocupado}
           className="campo-grande"
           aria-label="Planilha de produtos"
           rows={8}
@@ -111,6 +137,8 @@ export function Importar() {
           value={texto}
           onChange={(e) => {
             setTexto(e.target.value);
+            mapear({});
+            setErro('');
             setPrevia(null);
             setFeito('');
           }}
@@ -118,6 +146,23 @@ export function Importar() {
 
         {planilha && (
           <>
+            {!!cabecalho.length && <fieldset disabled={ocupado} style={{border:'1px solid #ced8ed',borderRadius:12,margin:'14px 0',padding:12,minWidth:0}}>
+              <legend>Mapear colunas</legend>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(180px,100%),1fr))',gap:12}}>
+                {(Object.keys(ROTULO_CAMPO) as CampoPlanilha[]).map(c=><label key={c}>{ROTULO_CAMPO[c]}
+                  <select style={{width:'100%',padding:8,marginTop:4}} value={mapa[c]??''} onChange={e=>{
+                    const novo={...mapa};
+                    if(e.target.value==='')delete novo[c]; else novo[c]=Number(e.target.value);
+                    mapear(novo);setPrevia(null);setErro('');setFeito('');
+                  }}>
+                    <option value="">Automático</option>
+                    {c!=='nome'&&c!=='preco'&&<option value="-1">Ignorar</option>}
+                    {cabecalho.slice(0,64).map((nome,i)=><option key={i} value={i}>{i+1} · {nome.slice(0,60)}</option>)}
+                  </select>
+                </label>)}
+              </div>
+              <p className="pequeno suave">Confira a prévia antes de enviar. No Excel, formate códigos com zeros à esquerda como texto.</p>
+            </fieldset>}
             <p className="pequeno" style={{ marginTop: 10 }}>
               Entendi: {Object.entries(planilha.colunas).map(([campo, coluna]) => `${ROTULO_CAMPO[campo] ?? campo} = coluna “${coluna}”`).join(' · ')}
             </p>
@@ -134,13 +179,14 @@ export function Importar() {
                     <th>Código</th>
                     <th>Produto</th>
                     <th>Opções</th>
+                    <th>Saldo</th>
                     <th>Preço</th>
                     <th>Situação</th>
                   </tr>
                 </thead>
                 <tbody>
                   {planilha.produtos.slice(0, 200).map((p, i) => {
-                    const indiceEnvio = paraEnviar.findIndex((x) => x.nome === p.nome && x.codigo === p.codigo);
+                    const indiceEnvio = indicesEnvio?.[i] ?? -1;
                     const acao = p.erro ? 'ERRO' : previa?.acoes[indiceEnvio];
                     const erroServidor = previa?.erros.find((e) => e.indice === indiceEnvio)?.erro;
                     return (
@@ -149,6 +195,7 @@ export function Importar() {
                         <td>{p.codigo || '—'}</td>
                         <td>{p.nome || '—'}</td>
                         <td>{p.variacoes.join(', ') || '—'}</td>
+                        <td>{p.estoqueVariacoes?Object.entries(p.estoqueVariacoes).map(([k,q])=>k+' × '+q).join(', '):p.estoque??'—'}</td>
                         <td>{p.precoCentavos ? formatarReais(p.precoCentavos) : '—'}</td>
                         <td>
                           {acao ? ROTULO_ACAO[acao] : p.disponivel ? 'Disponível' : 'Pausado (sem estoque)'}

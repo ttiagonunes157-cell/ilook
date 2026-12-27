@@ -25,6 +25,8 @@ import {
   type IdDocumento,
 } from '@ilook/shared';
 import { cores, fonte, marca, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErroApi, mensagemDeErro } from '../../src/api';
 import { BarraProgresso, Confirmado, Surgir, Tocavel } from '../../src/animacao';
 import { lerValor, salvarValor } from '../../src/armazenamento';
@@ -469,7 +471,7 @@ function Formulario({ rascunho }: { rascunho: Rascunho | null }) {
         {!!erroGeral && <Text style={[estilos.erro, { marginTop: 12 }]}>{erroGeral}</Text>}
       </ScrollView>
 
-      <View style={estilos.rodape}>
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={estilos.rodape}>
         {etapa > 0 && <Botao titulo="Voltar" variante="secundario" aoTocar={() => irPara(etapa - 1)} estilo={{ flex: 1 }} />}
         <Botao
           titulo={etapa === etapas.length - 1 ? 'Enviar cadastro' : 'Continuar'}
@@ -478,7 +480,7 @@ function Formulario({ rascunho }: { rascunho: Rascunho | null }) {
           desativado={atual.titulo === 'Revisão' && !form.aceite}
           estilo={{ flex: 2 }}
         />
-      </View>
+      </SafeAreaView>
 
       {enviando && (
         <View style={estilos.aguarde} accessibilityLiveRegion="polite">
@@ -557,7 +559,7 @@ function Item({ rotulo, valor, aoEditar }: { rotulo: string; valor: string; aoEd
 
 const estilos = StyleSheet.create({
   centro: { flexGrow: 1, flex: 1, padding: 24, justifyContent: 'center', alignItems: 'center', gap: 12 },
-  progresso: { padding: 16, paddingBottom: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: cores.borda },
+  progresso: { ...vidro.topo, padding: 16, paddingBottom: 12, gap: 8 },
   etapaTexto: { fontWeight: '700', color: cores.azulEscuro },
   titulo: { fontSize: fonte.titulo, fontWeight: '800', color: cores.azulEscuro, marginBottom: 6 },
   sub: { color: cores.textoSuave, marginBottom: 14, lineHeight: 20 },
@@ -565,8 +567,8 @@ const estilos = StyleSheet.create({
   rotulo: { fontSize: fonte.pequena + 1, fontWeight: '600', color: cores.texto, marginBottom: 8 },
   duas: { flexDirection: 'row', gap: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  chip: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: raio.pilula, borderWidth: 1.5, borderColor: cores.borda },
-  chipAtivo: { backgroundColor: cores.azul, borderColor: cores.azul },
+  chip: { ...vidro.claro, paddingHorizontal: 14, paddingVertical: 9, borderRadius: raio.pilula },
+  chipAtivo: vidro.escuro,
   chipTexto: { fontWeight: '600', color: cores.texto },
   opcao: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14, borderRadius: raio.md, borderWidth: 1.5, borderColor: cores.borda },
   opcaoAtiva: { borderColor: cores.azul, backgroundColor: cores.azulClaro },
@@ -593,7 +595,7 @@ const estilos = StyleSheet.create({
   itemValor: { color: cores.texto, fontWeight: '600' },
   editar: { color: cores.azul, fontWeight: '700' },
   aceite: { color: cores.texto, fontSize: fonte.normal, lineHeight: 21 },
-  rodape: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: cores.borda },
+  rodape: { ...vidro.rodape, flexDirection: 'row', gap: 10, padding: 16 },
   aguarde: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.97)', alignItems: 'center', justifyContent: 'center', padding: 32, gap: 14 },
   passoLinha: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   passoNumero: { width: 32, height: 32, borderRadius: 16, backgroundColor: cores.azulClaro, alignItems: 'center', justifyContent: 'center' },

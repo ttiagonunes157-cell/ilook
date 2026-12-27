@@ -1,7 +1,7 @@
 import { falha, ok, type Resultado } from '../validacao/resultado';
 
 /**
- * Os 15 status do pedido. Regra da v1: um pedido tem uma única loja.
+ * Os 17 status do pedido. Regra da v1: um pedido tem uma única loja.
  * O dinheiro fica EM GARANTIA de PAGO até ENTREGUE (ou é estornado se o pedido for cancelado/recusado).
  */
 export type StatusPedido =

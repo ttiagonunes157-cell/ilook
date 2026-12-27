@@ -9,7 +9,7 @@ const STATUS = { A_PAGAR: 'A receber', ENVIANDO: 'Iniciando Pix', ENVIADO: 'Pix 
 const dataBR = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 
 export default function Financeiro() {
-  const { dados: f, erro, carregando, recarregar } = usarDados(financeiro, []);
+  const { dados: f, erro, carregando, recarregar } = usarDados(financeiro, [], 30000);
   if (carregando && !f) return <Carregando />;
   if (!f) return <ErroCarregar mensagem={erro} tentar={recarregar} />;
   const plano = planoPorId(f.plano);
@@ -18,8 +18,7 @@ export default function Financeiro() {
     <ScrollView style={{ flex: 1, backgroundColor: cores.fundo }} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <View style={estilos.info}>
         <Text style={estilos.infoTexto}>
-          Como no iFood: o cliente paga ao Ilook e o valor fica guardado. Quando o cliente recebe o pedido, a sua parte
-              (o valor dos produtos menos {formatarPercentual(plano.comissaoBps)} do plano {plano.nome} e a tarifa online configurada) entra em “A receber” após confirmar a entrega e é enviada por Pix quando o saldo estiver disponível.
+          Após a confirmação da entrega, sua parte vai para “A receber”. A comissão do plano {plano.nome} é de {formatarPercentual(plano.comissaoBps)}. A tarifa online aparece em cada pedido. Um Pix em processamento ainda não está disponível na sua conta.
         </Text>
       </View>
       <View style={estilos.grade}>
@@ -27,12 +26,15 @@ export default function Financeiro() {
         <Numero rotulo="A receber" valor={f.aReceberCentavos} detalhe="pedidos entregues" />
         <Numero rotulo="Recebido" valor={f.recebidoCentavos} detalhe="já repassado" />
       </View>
-      <Text style={estilos.secao}>Repasses</Text>
+      {!!erro && <Text accessibilityRole="alert" style={{color:cores.erro}}>Não foi possível atualizar os repasses. Exibindo a última consulta.</Text>}
+      <Text style={estilos.secao}>{f.repasses.length === 100 ? 'Últimos 100 repasses' : 'Repasses'}</Text>
       {f.repasses.length === 0 && <Text style={estilos.suave}>Nenhum repasse ainda. Eles aparecem quando os pedidos são entregues.</Text>}
       {f.repasses.map((r) => (
         <View key={r.id} style={estilos.cartao}>
           <View style={{ flex: 1 }}>
             <Text style={estilos.titulo}>Pedido nº {r.pedidoNumero}</Text>
+            {r.status==='PAGO' && r.confirmacao==='MANUAL' && <Text style={estilos.suave}>Pagamento informado pelo administrador. Confira o extrato.</Text>}
+            {r.status==='PAGO' && r.confirmacao==='PAYOUTS' && r.transacaoPix && <Text selectable style={estilos.suave}>Transação Mercado Pago · {r.transacaoPix}</Text>}
             <Text style={estilos.suave}>
               {r.status === 'PAGO' && r.pagoEm ? `Pago em ${dataBR(r.pagoEm)}` : `Previsto para ${dataBR(r.previstoPara)}`} · comissão {formatarReais(r.comissaoCentavos)} · tarifa online {formatarReais(r.taxaPagamentoOnlineCentavos)}
             </Text>

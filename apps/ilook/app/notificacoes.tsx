@@ -1,9 +1,13 @@
+import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { INFO_STATUS, statusFinal } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
-import { listarPedidos } from '../src/api';
+import { vidro } from '../src/componentes/Vidro';
+import { listarPedidos, marcarNotificacaoLida, mensagemDeErro, minhasNotificacoes, type NotificacaoApp } from '../src/api';
+import { ligarNotificacoes, TEXTO_PUSH } from '../src/avisos';
+import { useRecursos } from '../src/recursos';
 import { Botao } from '../src/componentes/Botao';
 import { Carregando, ErroCarregar } from '../src/componentes/Carregando';
 import { ListaEsqueleto, Surgir, Tocavel } from '../src/animacao';
@@ -14,20 +18,57 @@ import { useSessao } from '../src/estado/sessao';
 export default function Notificacoes() {
   const { usuario, carregando: carregandoSessao } = useSessao();
   if (carregandoSessao) return <Carregando />;
-  if (!usuario) return <View style={estilos.vazio}><View style={estilos.iconeVazio}><Ionicons name="person-outline" size={29} color={cores.azulEletrico} /></View><Text style={estilos.vazioTitulo}>Entre para ver atualizações</Text><Text style={estilos.vazioTexto}>As notificações são baseadas nos seus pedidos.</Text><Botao titulo="Entrar" aoTocar={() => router.push({ pathname: '/entrar', params: { voltar: '/notificacoes' } })} estilo={{ alignSelf: 'stretch', marginTop: 12 }} /></View>;
-  return <ListaNotificacoes />;
+  if (!usuario) return <View style={estilos.vazio}><View style={estilos.iconeVazio}><Ionicons name="person-outline" size={29} color={cores.azulEletrico} /></View><Text style={estilos.vazioTitulo}>Entre para ver atualizações</Text><Text style={estilos.vazioTexto}>Acompanhe os avisos e seus pedidos.</Text><Botao titulo="Entrar" aoTocar={() => router.push({ pathname: '/entrar', params: { voltar: '/notificacoes' } })} estilo={{ alignSelf: 'stretch', marginTop: 12 }} /></View>;
+  return <ListaNotificacoes key={usuario.id}/>;
 }
 
 function ListaNotificacoes() {
+  const { reservas, rewards } = useRecursos();
+  const inbox = usarDados(minhasNotificacoes,[],30000);
+  const [limite,mostrar] = useState(8);
+  const [mensagem,avisar] = useState('');
+  const [ativando,ativar] = useState(false);
+  async function abrir(n:NotificacaoApp) {
+    if (!n.lidaEm) {
+      try {
+        await marcarNotificacaoLida(n.id);
+        inbox.setDados(itens=>itens?.map(i=>i.id===n.id?{...i,lidaEm:new Date().toISOString()}:i)??null);
+      } catch(e) { avisar(mensagemDeErro(e)); }
+    }
+    const {destino,reservaId} = n.dados;
+    if (reservas && n.tipo==='RESERVA' && (destino==='/reservas'||destino==='/lojista/reservas') && typeof reservaId==='string') {
+      router.push({pathname:destino,params:{reservaId}});
+    } else if (rewards && destino==='/rewards') router.push('/rewards');
+  }
+  async function ligar() {
+    ativar(true);
+    try { const resultado=await ligarNotificacoes(); avisar(resultado.erro||TEXTO_PUSH[resultado.situacao]); }
+    catch (e) { avisar(mensagemDeErro(e)); }
+    finally { ativar(false); }
+  }
   const { dados: pedidos, erro, carregando, recarregar } = usarDados(listarPedidos, [], 15000);
-  if (carregando && !pedidos) return <ListaEsqueleto comFoto={false} />;
-  if (erro && !pedidos) return <ErroCarregar mensagem={erro} tentar={recarregar} />;
+  if (carregando && inbox.carregando) return <ListaEsqueleto comFoto={false} />;
   const ordenados = [...(pedidos ?? [])].sort((a, b) => new Date(b.historico.at(-1)?.em ?? b.criadoEm).getTime() - new Date(a.historico.at(-1)?.em ?? a.criadoEm).getTime());
 
   return <ScrollView style={estilos.tela} contentContainerStyle={estilos.conteudo} showsVerticalScrollIndicator={false}>
     <Text style={estilos.titulo}>Notificações</Text>
-    <Text style={estilos.subtitulo}>Atualizações registradas dos seus pedidos.</Text>
-    {!ordenados.length ? <View style={estilos.vazio}>
+    <Botao titulo="Ativar avisos no celular" variante="texto" carregando={ativando} aoTocar={ligar}/>
+    {!!mensagem && <Text accessibilityLiveRegion="polite" style={estilos.subtitulo}>{mensagem}</Text>}
+    {!!inbox.erro && <Botao titulo="Tentar carregar avisos novamente" variante="secundario" aoTocar={inbox.recarregar}/>}
+    {inbox.dados?.slice(0,limite).map((n,i)=><Surgir key={n.id} ordem={i}>
+      <Tocavel accessibilityRole="button" accessibilityLabel={(n.lidaEm?'Lida. ':'Nova. ')+n.titulo+'. '+n.corpo}
+        onPress={()=>abrir(n)} estilo={estilos.card}>
+        <View style={estilos.icone}><Ionicons name={n.tipo==='RESERVA'?'calendar-outline':'notifications-outline'} size={22} color={cores.azulEletrico}/></View>
+        <View style={{flex:1}}>
+          <Text style={estilos.pedido}>{n.titulo}</Text>
+          <Text style={estilos.loja}>{n.corpo}</Text>
+          <Text style={estilos.status}>{!n.lidaEm?'Nova · ':''}{diaMes(n.criadoEm)} · {horaCurta(n.criadoEm)}</Text>
+        </View>
+      </Tocavel>
+    </Surgir>)}
+    {(inbox.dados?.length??0)>limite && <Botao titulo="Ver mais avisos" variante="texto" aoTocar={()=>mostrar(limite+12)}/>}
+    {!!ordenados.length && <Text style={estilos.subtitulo}>Seus pedidos</Text>}
+    {erro && !pedidos ? <ErroCarregar mensagem={erro} tentar={recarregar}/> : !ordenados.length && !inbox.dados?.length ? <View style={estilos.vazio}>
       <View style={estilos.iconeVazio}><Ionicons name="notifications-outline" size={30} color={cores.azulEletrico} /></View>
       <Text style={estilos.vazioTitulo}>Tudo tranquilo por aqui</Text>
       <Text style={estilos.vazioTexto}>Quando você fizer um pedido, as atualizações de status aparecerão nesta tela.</Text>
@@ -65,6 +106,6 @@ const estilos = StyleSheet.create({
   iconeVazio: { width: 62, height: 62, borderRadius: 31, backgroundColor: cores.azulClaro, alignItems: 'center', justifyContent: 'center' },
   vazioTitulo: { color: cores.texto, fontSize: fonte.media, fontWeight: '800', marginTop: 12 },
   vazioTexto: { color: cores.textoSuave, textAlign: 'center', lineHeight: 21, marginTop: 4 },
-  acao: { marginTop: 14, paddingHorizontal: 16, paddingVertical: 10, borderRadius: raio.pilula, backgroundColor: cores.azulClaro },
+  acao: { ...vidro.claro, marginTop: 14, paddingHorizontal: 16, paddingVertical: 10, borderRadius: raio.pilula },
   acaoTexto: { color: cores.azulEletrico, fontWeight: '800' },
 });

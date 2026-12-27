@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { formatarReais, somenteDigitos, type FormEndereco, type StatusPedido } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
+import { vidro } from '../../src/componentes/Vidro';
 import * as api from '../../src/api';
 import type { Corrida, EntregadorEu, OfertaCorrida, RotaCorrida } from '../../src/api/tipos';
 import { BarraProgresso, Confirmado, ListaEsqueleto, Pulsar, Surgir, Tocavel } from '../../src/animacao';
 import { Botao } from '../../src/componentes/Botao';
+import { SairDeTodos } from '../../src/componentes/SairDeTodos';
+import { IdentidadeGoogle } from '../../src/componentes/IdentidadeGoogle';
 import MapaEntrega from '../../src/componentes/MapaEntrega';
 import { Campo } from '../../src/componentes/Campo';
 import { Confirmacao } from '../../src/componentes/Confirmacao';
@@ -33,19 +36,29 @@ const gps = (globalThis as { navigator?: { geolocation?: Geolocation } }).naviga
 
 /** Modo entregador: ficar disponível, ver corridas perto, fazer a corrida e acompanhar os ganhos. */
 export default function ModoEntregador() {
-  const { usuario, recarregar } = useSessao();
+  const { usuario, recarregar, sair } = useSessao();
+  const [saindo,definirSaindo]=useState(false);
+  const [erroSaida,definirErroSaida]=useState('');
   const [eu, setEu] = useState<EntregadorEu | null>(null);
   const [corrida, setCorrida] = useState<Corrida | null>(null);
   const [ofertas, setOfertas] = useState<OfertaCorrida[] | null>(null);
   const [aviso, setAviso] = useState('');
   const [ocupado, setOcupado] = useState(false);
-  const [localizacao, setLocalizacao] = useState<'desligada' | 'ligada' | 'negada' | 'fundo-negado' | 'gps-desligado' | 'sem-internet'>('desligada');
+  const [localizacao, setLocalizacao] = useState<'desligada' | 'ligada' | 'negada' | 'gps-desligado' | 'sem-internet'>('desligada');
   const [entregue, setEntregue] = useState<number | null>(null);
   const [pushStatus, setPushStatus] = useState('');
   const [pushOcupado, setPushOcupado] = useState(false);
   const [confirmarOnline, setConfirmarOnline] = useState(false);
   const [confirmarRevogarLocalizacao, setConfirmarRevogarLocalizacao] = useState(false);
   const ultimoEnvio = useRef(0);
+  const [revisaoGPS, revisarGPS] = useState(0);
+  const [somenteEmUso, limitarAoUso] = useState(false);
+  useEffect(()=>{
+    const assinatura=AppState.addEventListener('change',estado=>{
+      if(estado==='active') revisarGPS(v=>v+1);
+    });
+    return ()=>assinatura.remove();
+  },[]);
 
   const atualizar = useCallback(async () => {
     try {
@@ -69,20 +82,29 @@ export default function ModoEntregador() {
   );
 
   // Envia a posição (no máximo a cada 15 s) enquanto está disponível ou numa corrida.
-  const ativo = !!eu && eu.situacao === 'APROVADO' && (eu.disponivel || !!corrida);
+  const ativo = !!eu && eu.situacao === 'APROVADO' && eu.localizacaoConsentida === true && (eu.disponivel || !!corrida);
+  const cadastroCarregado = !!eu;
   useEffect(() => {
+    ultimoEnvio.current=0;
+    limitarAoUso(false);
+    setLocalizacao('desligada');
     if (!ativo) {
-      if(eu) void pararRastreamentoEmSegundoPlano();
+      if(cadastroCarregado) void pararRastreamentoEmSegundoPlano();
       return;
     }
     let cancelado = false;
     let assinatura: Location.LocationSubscription | null = null;
     const publicar = (latitude:number, longitude:number, simulada=false, precisaoMetros?:number) => {
+        if(cancelado)return;
         if(simulada){ setLocalizacao('negada'); return; }
-        setLocalizacao('ligada');
         if (Date.now() - ultimoEnvio.current < 15000) return;
         ultimoEnvio.current = Date.now();
-        api.enviarPosicao(latitude, longitude,simulada,precisaoMetros).catch((e) => setLocalizacao(api.mensagemDeErro(e).includes('conexão')?'sem-internet':'negada'));
+        const envio = ultimoEnvio.current;
+        api.enviarPosicao(latitude, longitude,simulada,precisaoMetros).then(() => {
+          if(!cancelado && envio===ultimoEnvio.current) setLocalizacao('ligada');
+        }).catch((e) => {
+          if(!cancelado && envio===ultimoEnvio.current) setLocalizacao(api.mensagemDeErro(e).includes('conexão')?'sem-internet':'negada');
+        });
     };
     const ligar = async () => {
       try {
@@ -91,13 +113,16 @@ export default function ModoEntregador() {
           const id = gps.watchPosition((p) => publicar(p.coords.latitude,p.coords.longitude,false,p.coords.accuracy??undefined), () => setLocalizacao('negada'), { enableHighAccuracy:true,maximumAge:10000 });
           return () => gps.clearWatch(id);
         }
-        const permissao = await Location.requestForegroundPermissionsAsync();
+        const permissao = await Location.getForegroundPermissionsAsync();
         if (cancelado) return;
         if (permissao.status !== 'granted') { setLocalizacao('negada'); return; }
         const fundo=await Location.getBackgroundPermissionsAsync();
-        if(fundo.status==='granted') await iniciarRastreamentoEmSegundoPlano().catch(()=>false);
-        else setLocalizacao('fundo-negado');
+        if(cancelado)return;
+        const emFundo=fundo.status==='granted' && await iniciarRastreamentoEmSegundoPlano().catch(()=>false);
+        if(cancelado){await pararRastreamentoEmSegundoPlano();return;}
+        limitarAoUso(!emFundo);
         const gpsAtivo=await Location.hasServicesEnabledAsync();
+        if(cancelado)return;
         if(!gpsAtivo){setLocalizacao('gps-desligado');return;}
         assinatura = await Location.watchPositionAsync({ accuracy:Location.Accuracy.Balanced, timeInterval:15000,distanceInterval:25 }, (p) => publicar(p.coords.latitude,p.coords.longitude,p.mocked===true,p.coords.accuracy??undefined));
         if (cancelado) assinatura.remove();
@@ -106,7 +131,7 @@ export default function ModoEntregador() {
     let limparWeb:(()=>void)|undefined;
     void ligar().then((limpeza) => { if(cancelado) limpeza?.(); else limparWeb=limpeza ?? undefined; });
     return () => { cancelado=true; assinatura?.remove(); limparWeb?.(); };
-  }, [ativo]);
+  }, [ativo, cadastroCarregado, revisaoGPS]);
 
   if (!usuario) return <Redirect href="/entrar" />;
   if (!usuario.entregador) return <Redirect href="/entregador/cadastro" />;
@@ -171,7 +196,7 @@ export default function ModoEntregador() {
             ? fazer(async()=>{await api.revogarLocalizacaoEntregador();await pararRastreamentoEmSegundoPlano();setLocalizacao('desligada');})
             : setConfirmarOnline(true)}
           escala={0.98}
-          estilo={[estilos.disponivel, eu.disponivel && { backgroundColor: cores.sucesso }]}
+          estilo={[estilos.disponivel, eu.disponivel && vidro.disponivel]}
         >
           {eu.disponivel ? (
             <Pulsar chave={Math.floor(Date.now() / 3000)}>
@@ -181,39 +206,39 @@ export default function ModoEntregador() {
             <View style={[estilos.pontoOnline, { backgroundColor: cores.textoSuave }]} />
           )}
           <View style={{ flex: 1 }}>
-            <Text style={[estilos.disponivelTitulo, eu.disponivel && { color: cores.branco }]}>{eu.disponivel ? 'Você está disponível' : 'Você está indisponível'}</Text>
+            <Text style={[estilos.disponivelTitulo, eu.disponivel && { color: cores.branco }]}>{!eu.disponivel ? 'Você está indisponível' : localizacao === 'ligada' ? 'Você está disponível' : 'Aguardando localização'}</Text>
             <Text style={[estilos.texto, eu.disponivel && { color: cores.branco }]}>{eu.disponivel ? 'Toque para parar de receber corridas.' : 'Toque para receber corridas.'}</Text>
           </View>
         </Tocavel>
       )}
 
-      {ativo && (
-        <Text style={estilos.nota}>
-          {localizacao === 'ligada'
-            ? 'Localização ligada: as corridas são as mais perto de você.'
-            : localizacao === 'negada'
-              ? 'Sem permissão de localização: o app não recebe ofertas. Ative a localização para buscar corridas próximas.'
-                : Platform.OS !== 'web' || gps
-                ? 'Ligando a localização...'
-                  : 'Permita a localização no navegador para ver corridas próximas.'}
+      {ativo && <>
+        <Text style={estilos.nota} accessibilityLiveRegion="polite">
+          {localizacao==='ligada' ? 'Localização atualizada.'
+            : localizacao==='sem-internet' ? 'Sem conexão. Aguardando rede para atualizar a posição.'
+            : localizacao==='gps-desligado' ? 'Ative o GPS para atualizar sua posição.'
+            : localizacao==='negada' ? 'Posição indisponível. Confira as permissões e o GPS. Ofertas podem usar sua última posição por até 2 minutos.'
+            : 'Buscando sua posição…'}
         </Text>
-      )}
+        {somenteEmUso && <Text style={estilos.nota}>Rastreio disponível apenas com o app aberto. Confira a permissão em segundo plano.</Text>}
+        {Platform.OS!=='web' && (localizacao==='negada'||localizacao==='gps-desligado'||somenteEmUso) &&
+          <Botao variante="texto" titulo="Ajustar localização" aoTocar={()=>void (localizacao==='gps-desligado' && Platform.OS==='android'
+            ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(()=>setAviso('Abra as configurações do aparelho e confira a localização.'))}/>}
+      </>}
 
       {!!aviso && <Text style={estilos.erro}>{aviso}</Text>}
 
       {corrida && <CardCorrida corrida={corrida} ocupado={ocupado} fazer={fazer} aoEntregar={(v) => setEntregue(v)} />}
       {corrida && <View style={estilos.cartao}>
         <Text style={estilos.secao}>Privacidade da localização</Text>
-        <Text style={estilos.nota}>Você pode parar o compartilhamento mesmo durante a entrega. A corrida e os códigos de segurança continuam; o cliente deixa de ver sua posição.</Text>
-        <Botao titulo="Parar compartilhamento de localização" variante="secundario" aoTocar={()=>setConfirmarRevogarLocalizacao(true)} />
+        {ativo ? <>
+          <Text style={estilos.nota}>Você pode parar de compartilhar durante a entrega. A corrida e os códigos continuam disponíveis.</Text>
+          <Botao titulo="Parar compartilhamento de localização" variante="secundario" aoTocar={()=>setConfirmarRevogarLocalizacao(true)} />
+        </> : <Text style={estilos.nota}>Localização desativada. Conclua a entrega com o código do cliente.</Text>}
       </View>}
 
       {eu.situacao === 'APROVADO' && !corrida && eu.disponivel && (
         <>
-          {localizacao==='sem-internet'&&<Text style={[estilos.nota,{color:cores.erro}]}>Sem conexão. A localização e as ofertas serão atualizadas quando a internet voltar.</Text>}
-          {localizacao==='gps-desligado'&&<Text style={[estilos.nota,{color:cores.erro}]}>Ative o GPS para aparecer nas ofertas próximas.</Text>}
-          {localizacao==='fundo-negado'&&<Text style={estilos.nota}>O rastreio está ligado só com o app aberto. Ative a permissão de localização em segundo plano para continuar compartilhando enquanto usa outros apps.</Text>}
-          {localizacao==='negada'&&<Text style={[estilos.nota,{color:cores.erro}]}>Localização indisponível ou simulada. Confira as permissões e o GPS do aparelho.</Text>}
           <Text style={estilos.secao}>Corridas perto de você</Text>
           {ofertas === null ? (
             <ListaEsqueleto quantidade={2} comFoto={false} />
@@ -248,6 +273,16 @@ export default function ModoEntregador() {
       {eu.situacao === 'APROVADO' && (
         <Botao titulo="Meus ganhos" variante="secundario" aoTocar={() => router.push('/entregador/ganhos')} />
       )}
+      {!!erroSaida && <Text accessibilityRole="alert" style={{color:cores.erro}}>{erroSaida}</Text>}
+      <Botao titulo="Sair da conta" variante="texto" carregando={saindo} aoTocar={async()=>{
+        if(saindo)return;
+        definirSaindo(true);definirErroSaida('');
+        try{await sair();}catch(e){definirErroSaida(api.mensagemDeErro(e));}
+        finally{definirSaindo(false);}
+      }}/>
+      <IdentidadeGoogle vincular/>
+      <SairDeTodos desativado={saindo} />
+      <Botao titulo="Excluir minha conta" variante="texto" desativado={saindo} aoTocar={()=>router.push('/excluir-conta')}/>
     </ScrollView>
 
       {entregue !== null && (
@@ -271,9 +306,11 @@ export default function ModoEntregador() {
           if(resultado==='ok'||resultado==='web'){
             setConfirmarOnline(false);
             await fazer(async()=>{
-              if(Platform.OS!=='web'&&!await iniciarRastreamentoEmSegundoPlano())throw new Error('Não foi possível iniciar o rastreio em segundo plano. Confira a permissão e o GPS.');
               await api.consentirLocalizacaoEntregador();
-              try{await api.ficarDisponivel(true);}catch(erro){await api.revogarLocalizacaoEntregador().catch(()=>undefined);await pararRastreamentoEmSegundoPlano();throw erro;}
+              try{
+                await api.ficarDisponivel(true);
+                if(Platform.OS!=='web'&&!await iniciarRastreamentoEmSegundoPlano()) throw new Error('Confira a permissão de rastreio em segundo plano e o GPS.');
+              }catch(erro){await api.revogarLocalizacaoEntregador().catch(()=>undefined);await pararRastreamentoEmSegundoPlano();throw erro;}
             });
           }else{
             setConfirmarOnline(false);
@@ -472,7 +509,7 @@ const estilos = StyleSheet.create({
   extra: { color: cores.sucesso, fontWeight: '700', backgroundColor: cores.sucessoClaro, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
   erro: { color: cores.erro, textAlign: 'center' },
   bloco: { gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: cores.borda },
-  disponivel: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: raio.lg, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda },
+  disponivel: { ...vidro.secundario, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: raio.lg },
   disponivelTitulo: { fontSize: fonte.media + 1, fontWeight: '800', color: cores.texto },
   pontoOnline: { width: 16, height: 16, borderRadius: 8, backgroundColor: cores.branco },
   vazio: { alignItems: 'center', gap: 10, padding: 24 },

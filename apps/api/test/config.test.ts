@@ -13,6 +13,20 @@ const PRODUCAO_OK = {
   CHAVE_DADOS: Buffer.alloc(32, 1).toString('base64'),
 };
 
+test('ambiente e pagamentos exigem configuração explícita', () => {
+  assert.throws(() => lerConfig({ NODE_ENV:'produçao' }), /NODE_ENV/);
+  assert.throws(() => lerConfig({ ...PRODUCAO_OK, MERCADOPAGO_ACCESS_TOKEN:'TEST-ficticio' }), /de teste/);
+  const ativo = { REPASSES_AUTOMATICOS_HABILITADOS:'1' };
+  assert.throws(() => lerConfig(ativo), /REPASSES_AUTOMATICOS/);
+  assert.throws(() => lerConfig({ ...PRODUCAO_OK,...ativo }), /Payouts/);
+  const comProvedor = { ...PRODUCAO_OK, MERCADOPAGO_PAYOUTS_ACCESS_TOKEN:'ficticio',
+    MERCADOPAGO_PAYOUTS_PRIVATE_KEY:'exemplo', MERCADOPAGO_PAYOUTS_WEBHOOK_URL:'https://ilook.exemplo/payouts' };
+  assert.equal(lerConfig(comProvedor).repassesAutomaticosHabilitados,false);
+  assert.equal(lerConfig({ ...comProvedor, SAQUES_PIX_HABILITADOS:'1' }).repassesAutomaticosHabilitados,false);
+  assert.equal(lerConfig({ ...comProvedor,...ativo }).saquesPixHabilitados,false);
+  assert.equal(lerConfig({ ...comProvedor,...ativo }).repassesAutomaticosHabilitados,true);
+});
+
 test('produção: exige banco, Mercado Pago, URLs de retorno HTTPS e a tarifa online escrita de propósito', () => {
   const c = lerConfig(PRODUCAO_OK);
   assert.equal(c.ambiente, 'production');

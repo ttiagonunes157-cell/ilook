@@ -1,31 +1,40 @@
+import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { mascararTelefone } from '@ilook/shared';
 import { cores, fonte, marca, raio } from '@ilook/ui';
 import { Botao } from '../../src/componentes/Botao';
+import { SairDeTodos } from '../../src/componentes/SairDeTodos';
+import { IdentidadeGoogle } from '../../src/componentes/IdentidadeGoogle';
 import { Carregando } from '../../src/componentes/Carregando';
 import { LogoMarca } from '../../src/componentes/LogoMarca';
 import { Tocavel } from '../../src/animacao';
 import { useSessao } from '../../src/estado/sessao';
 import { useLocalizacao } from '../../src/estado/localizacao';
+import { useRecursos } from '../../src/recursos';
+import { mensagemDeErro } from '../../src/api';
 
 const SITUACAO = { EM_ANALISE: 'Em análise', APROVADA: 'Aprovada', REPROVADA: 'Reprovada' } as const;
 
 export default function Perfil() {
+  const recursos = useRecursos();
   const { usuario, sair, carregando } = useSessao();
+  const [saindo, setSaindo] = useState(false);
+  const [erroSaida, setErroSaida] = useState('');
   const { preferencia } = useLocalizacao();
   if (carregando) return <Carregando />;
   if (!usuario) return (
-    <View style={estilos.visitante}>
+    <ScrollView style={{flex:1}} contentContainerStyle={[estilos.visitante,{flex:undefined,flexGrow:1}]}>
       <LogoMarca />
       <View style={estilos.avatarVisitante}><Ionicons name="person-outline" size={34} color={cores.azulEletrico} /></View>
       <Text style={estilos.tituloVisitante}>Entre na sua conta</Text>
       <Text style={estilos.textoVisitante}>Acompanhe seus pedidos, salve seus favoritos e gerencie seus endereços.</Text>
       <Botao titulo="Entrar" aoTocar={() => router.push('/entrar')} estilo={{ alignSelf: 'stretch', marginTop: 8 }} />
       <Botao titulo="Criar conta" variante="secundario" aoTocar={() => router.push('/cadastro')} estilo={{ alignSelf: 'stretch' }} />
-      <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname: '/termos', params: { doc: 'PRIVACIDADE' } })} estilo={{ marginTop: 10 }}><Text style={estilos.link}>Política de Privacidade e Termos de Uso</Text></Tocavel>
-    </View>
+      <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname: '/termos', params: { doc: 'PRIVACIDADE' } })} estilo={{ marginTop: 10 }}><Text style={estilos.link}>Política de Privacidade</Text></Tocavel>
+      <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } })}><Text style={estilos.link}>Termos de Uso</Text></Tocavel>
+    </ScrollView>
   );
 
   const itensCompra = [
@@ -33,13 +42,16 @@ export default function Perfil() {
     { icone: 'bag-outline', nome: 'Minhas compras', detalhe: 'Acompanhe seus pedidos', aoTocar: () => router.navigate('/pedidos') },
     { icone: 'location-outline', nome: 'Meus endereços', detalhe: 'Gerencie destinos salvos', aoTocar: () => router.push('/enderecos') },
     { icone: 'heart-outline', nome: 'Favoritos', detalhe: 'Lojas e produtos salvos', aoTocar: () => router.navigate('/favoritos') },
+    ...(recursos.reservas||recursos.pendenciaCliente ? [{icone: 'calendar-outline' as const, nome: 'Minhas reservas', detalhe: 'Horários e códigos para experimentar na loja', aoTocar: () => router.push('/reservas')}] : []),
+    ...(recursos.rewards ? [{icone: 'ribbon-outline' as const, nome: 'iLook Rewards', detalhe: 'Pontos, níveis e benefícios', aoTocar: () => router.push('/rewards')}] : []),
     { icone: 'pricetag-outline', nome: 'Cupons e descontos', detalhe: 'Consulte os cupons na página de cada loja', aoTocar: () => router.navigate('/') },
     { icone: 'card-outline', nome: 'Formas de pagamento', detalhe: 'Pix e cartão pelo checkout seguro', aoTocar: () => router.push('/pagamentos') },
   ] as const;
   const itensAjuda = [
     { icone: 'help-circle-outline', nome: 'Ajuda e suporte', detalhe: 'Dúvidas frequentes sobre compras', aoTocar: () => router.push('/suporte') },
     { icone: 'information-circle-outline', nome: 'Sobre o iLook', detalhe: 'Conheça o aplicativo', aoTocar: () => router.push('/sobre') },
-    { icone: 'document-text-outline', nome: 'Termos e privacidade', detalhe: 'Leia os documentos do aplicativo', aoTocar: () => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } }) },
+    { icone: 'document-text-outline', nome: 'Termos de Uso', detalhe: 'Consulte as regras do aplicativo', aoTocar: () => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } }) },
+    { icone: 'shield-checkmark-outline', nome: 'Política de Privacidade', detalhe: 'Entenda como seus dados são usados', aoTocar: () => router.push({ pathname: '/termos', params: { doc: 'PRIVACIDADE' } }) },
   ] as const;
 
   return (
@@ -63,7 +75,7 @@ export default function Perfil() {
         <View style={estilos.lojaCard}>
           <View style={estilos.lojaMarca}><Ionicons name="storefront-outline" size={23} color={cores.branco} /></View>
           <View style={{ flex: 1 }}><Text style={estilos.lojaNome}>{usuario.loja.nomeFantasia}</Text><Text style={estilos.lojaDetalhe}>Loja · {SITUACAO[usuario.loja.situacao]}</Text></View>
-          <Botao titulo="Abrir" aoTocar={() => router.push('/lojista')} estilo={estilos.botaoLoja} />
+          <Botao titulo="Abrir" variante="secundario" aoTocar={() => router.push('/lojista')} estilo={estilos.botaoLoja} />
         </View>
       ) : <Tocavel accessibilityRole="button" onPress={() => router.push('/lojista/cadastro')} estilo={estilos.conviteLoja}>
         <View style={estilos.iconeLinha}><Ionicons name="storefront-outline" size={20} color={cores.azulEletrico} /></View>
@@ -86,7 +98,14 @@ export default function Perfil() {
 
       {usuario.admin && <Botao titulo="Administração" variante="secundario" aoTocar={() => router.push('/admin')} estilo={{ marginTop: 12 }} />}
       {!!usuario.aceitesPendentes?.length && <Botao titulo="Revisar termos pendentes" variante="secundario" aoTocar={() => router.push('/termos')} estilo={{ marginTop: 12 }} />}
-      <Botao titulo="Sair da conta" variante="secundario" aoTocar={sair} estilo={{ marginTop: 14 }} />
+      {!!erroSaida && <Text accessibilityRole="alert" style={{color:cores.erro}}>{erroSaida}</Text>}
+      <Botao titulo="Sair da conta" variante="secundario" carregando={saindo} aoTocar={async()=>{
+        setErroSaida(''); setSaindo(true);
+        try { await sair(); } catch (e) { setErroSaida(mensagemDeErro(e)); } finally { setSaindo(false); }
+      }} estilo={{ marginTop: 14 }} />
+      <IdentidadeGoogle vincular/>
+      <SairDeTodos desativado={saindo} />
+      <Botao titulo="Excluir minha conta" variante="texto" desativado={saindo} aoTocar={()=>router.push('/excluir-conta')} />
       <Text style={estilos.versao}>{marca.nome} · Moda ao seu alcance</Text>
     </ScrollView>
   );
@@ -126,7 +145,7 @@ const estilos = StyleSheet.create({
   lojaMarca: { width: 40, height: 40, borderRadius: 12, backgroundColor: cores.azulMedio, alignItems: 'center', justifyContent: 'center' },
   lojaNome: { color: cores.branco, fontWeight: '800' },
   lojaDetalhe: { color: cores.azulTextoClaro, fontSize: fonte.pequena, marginTop: 2 },
-  botaoLoja: { minHeight: 40, paddingHorizontal: 14, backgroundColor: cores.branco },
+  botaoLoja: { minHeight: 40, paddingHorizontal: 14 },
   conviteLoja: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginTop: 10, backgroundColor: cores.branco, borderWidth: 1, borderColor: cores.borda, borderRadius: raio.md },
   grupo: { marginTop: 20 },
   grupoTitulo: { fontSize: fonte.media, fontWeight: '800', color: cores.texto, marginBottom: 8, marginLeft: 2 },

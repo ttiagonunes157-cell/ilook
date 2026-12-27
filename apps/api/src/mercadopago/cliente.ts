@@ -27,6 +27,7 @@ export type TipoCobranca = 'order' | 'payment';
 export const tipoDaCobranca = (id: string): TipoCobranca => (/^ORD/i.test(id) ? 'order' : 'payment');
 
 export type PagamentoMP = {
+  recebedor?: string;
   id: string;
   tipo: TipoCobranca;
   status: StatusPagamentoMP | string;
@@ -85,6 +86,7 @@ export interface ClienteMercadoPago {
     expiraEm: Date;
   }): Promise<CheckoutCriado>;
   obterCobranca(tipo: TipoCobranca, id: string): Promise<PagamentoMP>;
+  contaRecebedora?(): Promise<string>;
   /** Devolve todo o dinheiro ao cliente. */
   estornar(id: string, chaveIdempotencia: string): Promise<{ id: string; status: string }>;
   /** Cancela uma cobrança ainda não paga (ex.: Pix de pedido cancelado), para o cliente não pagar por engano. */
@@ -202,7 +204,7 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
       ...extras,
     };
     if (chaveIdempotencia) headers['X-Idempotency-Key'] = chaveIdempotencia;
-    const r = await this.buscar(`${this.base}${caminho}`, { method: metodo, headers, body: corpo === undefined ? undefined : JSON.stringify(corpo) });
+    const r = await this.buscar(`${this.base}${caminho}`, { method: metodo, headers, body: corpo === undefined ? undefined : JSON.stringify(corpo), redirect:'error',signal:AbortSignal.timeout(15000) });
     const dados = await r.json().catch(() => null);
     if (!r.ok) throw new ErroMercadoPago(r.status, dados);
     return dados;
@@ -270,6 +272,11 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
     return { id: String(d.id), url: d.init_point };
   }
 
+  async contaRecebedora() {
+    const perfil=await this.chamar('GET','/users/me');
+    return perfil?.id==null?'':String(perfil.id);
+  }
+
   async obterCobranca(tipo: TipoCobranca, id: string): Promise<PagamentoMP> {
     if (tipo === 'order') {
       const d = await this.chamar('GET', `/v1/orders/${encodeURIComponent(id)}`);
@@ -278,6 +285,7 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
         id: String(d.id),
         tipo,
         status: statusDaOrder(String(d.status), String(d.status_detail ?? '')),
+        ...(d.collector_id == null ? {} : { recebedor: String(d.collector_id) }),
         statusOriginal: `${d.status}/${d.status_detail ?? ''}`,
         // Pago: confere o que entrou de verdade. Antes disso, o valor cobrado.
         valorCentavos: Math.round((pago > 0 ? pago : Number(d.total_amount)) * 100),
@@ -290,6 +298,7 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
       id: String(d.id),
       tipo,
       status: d.status,
+      ...(d.collector_id == null ? {} : { recebedor: String(d.collector_id) }),
       statusOriginal: `${d.status}/${d.status_detail ?? ''}`,
       valorCentavos: Math.round(Number(d.transaction_amount) * 100),
       moeda: d.currency_id,
@@ -301,10 +310,10 @@ export class ClienteMercadoPagoHttp implements ClienteMercadoPago {
     if (tipoDaCobranca(id) === 'order') {
       // Reembolso total: corpo vazio.
       const d = await this.chamar('POST', `/v1/orders/${encodeURIComponent(id)}/refund`, undefined, chaveIdempotencia);
-      return { id: String(d?.transactions?.refunds?.[0]?.id ?? d?.id ?? id), status: String(d?.status ?? 'refunded') };
+      return { id: String(d?.transactions?.refunds?.[0]?.id ?? d?.id ?? id), status: String(d?.status ?? 'pending') };
     }
     const d = await this.chamar('POST', `/v1/payments/${encodeURIComponent(id)}/refunds`, {}, chaveIdempotencia);
-    return { id: String(d.id), status: String(d.status ?? 'approved') };
+    return { id: String(d?.id ?? ''), status: String(d?.id && d?.status ? d.status : 'pending') };
   }
 
   async cancelar(id: string, chaveIdempotencia: string) {

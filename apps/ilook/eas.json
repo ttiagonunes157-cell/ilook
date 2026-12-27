@@ -12,11 +12,18 @@
       }
     },
     "preview": {
+      "env": { "EXPO_PUBLIC_API_URL": "https://ilook-api-staging.onrender.com" },
       "distribution": "internal",
       "environment": "preview",
       "android": {
         "buildType": "apk"
       }
+    },
+    "teste-fechado": {
+      "extends": "preview",
+      "distribution": "store",
+      "environment": "preview",
+      "android": { "buildType": "app-bundle" }
     },
     "production": {
       "distribution": "store",

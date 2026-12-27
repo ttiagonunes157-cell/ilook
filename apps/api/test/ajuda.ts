@@ -9,14 +9,14 @@ import { EnviadorPushDeTeste } from '../src/avisos/push';
 import { ClienteMercadoPagoFicticio } from '../src/mercadopago/cliente';
 
 /** Sobe a API inteira com um PostgreSQL na memória (PGlite) e o Mercado Pago fictício. */
-export async function subirApi(opcoes: { mapas?: import('../src/mapas').ServicoMapas; payouts?: any } = {}) {
+export async function subirApi(opcoes: { mapas?: import('../src/mapas').ServicoMapas; payouts?: any; banco?: import('../src/banco').Banco; googleTeste?:import('../src/servicos/google').Verificador } = {}) {
   const config = lerConfig({ NODE_ENV: 'test' });
   prepararCofre(config);
-  const banco = await conectarPGlite();
+  const banco = opcoes.banco ?? await conectarPGlite();
   await migrar(banco);
   const mp = new ClienteMercadoPagoFicticio();
   const push = new EnviadorPushDeTeste();
-  const app = await construirApp({ banco, mp, push, config, mapas: opcoes.mapas, payouts: opcoes.payouts });
+  const app = await construirApp({ banco, mp, push, config, mapas: opcoes.mapas, payouts: opcoes.payouts, googleTeste:opcoes.googleTeste });
 
   async function chamar(metodo: string, url: string, token?: string, corpo?: unknown, headers: Record<string, string> = {}) {
     const r = await app.inject({
