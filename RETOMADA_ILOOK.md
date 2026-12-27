@@ -7,12 +7,15 @@
 - **Pacote V5 saneado:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Projeto-Completo-V5.zip`
 
 ## Última ação bem-sucedida
-- **Fase 1 local 100% concluída:**
-  - 159/159 testes aprovados (0 falhas, 0 pulos — incluindo `feed.test.ts` com FFmpeg portátil, `operacao-piloto-v5.test.ts` e `cenarios-c17-c21-e-24h.test.ts`).
-  - TypeScript (`tsc --noEmit`) aprovado nos 4 apps + build Vite do painel aprovado.
-  - Ensaio de carga local (`carga-local.ts`) aprovado até 500 requisições simultâneas com 0 erros + transcodificação FFmpeg medida em 3,5 s.
-  - Pacote saneado `iLook-Projeto-Completo-V5.zip` gerado sem `.env`, bancos, chaves ou `node_modules`.
-- **Fase 2 iniciada:** abertura dos painéis externos (Render, Mercado Pago Developers, Google Play Console, GitHub, Expo) no navegador integrado para login pessoal do titular.
+- **Etapa 1 (GitHub):** commit `13297b1` enviado para `origin/missao/v5-operacao-divinopolis-20261227` (`main` preservada em `d974f9a`), SLA atualizado para 2/5/10 min (cancelamento automático desligado).
+- **Etapa 2 (Render staging):** `ilook-api-staging` (`srv-dcen53t9el5s73ba5vtg`) atualizado para a branch `missao/v5-operacao-divinopolis-20261227` (`dep-dcooku3tqb8s738gd0bg`, commit `13297b1`), com `REPASSES_AUTOMATICOS_HABILITADOS=0` adicionado. Migrações `018` a `024` aplicadas no PostgreSQL 18.7 (`ilook-staging-db`). Todos os 7 endpoints de `verificar-staging.mjs` retornaram **HTTP 200** (zero 404; apenas `/google/opcoes` reportou `contrato: false` porque `GOOGLE_OAUTH_*` ainda não foram definidos no staging). Rotas V5 `/app/versao` (200), `/admin/fundador` (401 sem auth), `/admin/emergencias` (401 sem auth) e `/dev/*` (404) confirmadas.
+- **Aviso crítico do banco staging:** `ilook-staging-db` (Free Tier) **não tem backups/export** no plano gratuito e **expira em 11/01/2027**. Produção exigirá banco pago isolado com backup automático.
+- **Etapa 3 (Mercado Pago Developers):** painel autenticado listou as 8 aplicações da conta — incluindo `App Ilook` (`6383937943196760`) e `Ilook` (`8139916164251822`), ambas hoje como *Checkout Transparente / Integração para a sua conta*. Ao abrir `App Ilook`, o Mercado Pago exigiu verificação 2FA ("Valide que esta é a sua conta") e a aba ficou parada nessa tela aguardando o Tiago.
+- **Trabalho paralelo concluído durante a espera do 2FA:**
+  - **Sistemas 04, 06, 09 e 10** implementados (`025_operacao_avancada.sql`, `operacao-avancada.ts`, `operacao-avancada-v5.test.ts` — **3/3 aprovados**; total local agora **162/162 aprovados**, 0 falhas, 0 pulos).
+  - **Restauração isolada (`restauracao-local.ts`)** aprovada com **26 migrações** (`001`–`025`), além do roteiro completo de backup manual com `pg_dump` em `docs/backup-postgres-render.md` (antes de 11/01/2027).
+  - **Ensaio de carga progressivo até 5.000 requisições simultâneas** concluído com **0 erros** (`n=5000`: 8,88 s, 563 req/s, p95 8.876 ms, RSS 360 MiB).
+  - **IDs públicos do Google OAuth localizados** (`GOOGLE_OAUTH_WEB_CLIENT_ID` e `GOOGLE_OAUTH_ANDROID_CLIENT_IDS`), prontos para incluir no Render staging junto do próximo deploy (`025_operacao_avancada.sql`).
 
 ## Arquivos novos/modificados nesta sessão (além dos 24 da V4)
 - `packages/shared/src/pedido/estados.ts`

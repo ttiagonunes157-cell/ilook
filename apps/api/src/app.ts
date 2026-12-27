@@ -33,6 +33,7 @@ import * as melhorEnvio from './logistica/melhor-envio';
 import * as saques from './servicos/saques';
 import * as operacoesCidade from './servicos/operacao-cidades';
 import * as operacaoPiloto from './servicos/operacao-piloto';
+import * as operacaoAvancada from './servicos/operacao-avancada';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -781,6 +782,36 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
     const u = admin(req);
     return operacaoPiloto.atualizarVersaoApp(banco, u.id, req.params.pacote, req.body);
   });
+  // Sistemas 04, 06, 09 e 10 (fraude sob revisão humana, funil com opt-out, suporte com protocolo e lembretes com consentimento)
+  app.get<{ Querystring: { status?: string } }>('/admin/fraude', async (req) => {
+    admin(req);
+    return operacaoAvancada.listarRevisoesFraude(banco, req.query.status);
+  });
+  app.post<{ Params: { id: string }; Body: { decisao?: unknown; parecer?: unknown } }>('/admin/fraude/:id/decisao', async (req) => {
+    const u = admin(req);
+    return operacaoAvancada.decidirRevisaoFraude(banco, u.id, req.params.id, req.body ?? {});
+  });
+  app.post('/metricas/evento', async (req) => operacaoAvancada.registrarEventoFunil(banco, req.usuario?.id ?? null, req.body));
+  app.get<{ Querystring: { de?: string; ate?: string } }>('/admin/funil', async (req) => {
+    admin(req);
+    return operacaoAvancada.relatorioFunil(banco, req.query.de, req.query.ate);
+  });
+  app.post('/suporte/chamados', async (req, reply) => reply.code(201).send(await operacaoAvancada.abrirChamadoSuporte(banco, logado(req).id, req.body)));
+  app.get('/suporte/chamados', async (req) => operacaoAvancada.listarChamadosUsuario(banco, logado(req).id));
+  app.get<{ Querystring: { status?: string } }>('/admin/suporte/chamados', async (req) => {
+    admin(req);
+    return operacaoAvancada.listarChamadosAdmin(banco, req.query.status);
+  });
+  app.patch<{ Params: { id: string }; Body: { status?: unknown; resposta?: unknown } }>('/admin/suporte/chamados/:id', async (req) => {
+    const u = admin(req);
+    return operacaoAvancada.responderChamadoAdmin(banco, u.id, req.params.id, req.body ?? {});
+  });
+  app.put<{ Body: { lembretes?: unknown; telemetria?: unknown } }>('/contas/preferencias', async (req) =>
+    operacaoAvancada.atualizarPreferenciasPrivacidade(banco, logado(req).id, req.body ?? {}),
+  );
+  app.post('/carrinho/lembretes', async (req, reply) =>
+    reply.code(201).send(await operacaoAvancada.agendarLembreteCarrinho(banco, logado(req).id, (req.body ?? {}) as any)),
+  );
 
   // ---------------------------------------------------------------- Webhook do Mercado Pago
   app.post<{ Querystring: Record<string, string | undefined> }>('/webhooks/mercadopago', async (req, reply) => {
