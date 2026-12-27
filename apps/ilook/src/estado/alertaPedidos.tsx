@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { cores, fonte, raio } from '@ilook/ui';
 import * as api from '../api';
@@ -39,6 +40,8 @@ export function AlertaPedidosProvider({ children }: { children: ReactNode }) {
   const lojaAtiva = !!usuario?.loja?.ativada;
   const pathname = usePathname();
   const naTelaDePedidos = pathname === TELA_PEDIDOS;
+  const naHomeLojista = pathname === '/lojista';
+  const emAbaInferior = ['/', '/buscar', '/feed', '/carrinho', '/favoritos', '/pedidos', '/perfil'].includes(pathname);
   const naTela = useRef(naTelaDePedidos);
   naTela.current = naTelaDePedidos;
   const tocador = useRef<AudioPlayer | null>(null);
@@ -114,14 +117,16 @@ export function AlertaPedidosProvider({ children }: { children: ReactNode }) {
   return (
     <Contexto.Provider value={valor}>
       {children}
-      {lojaAtiva && novos > 0 && !naTelaDePedidos && (
+      {lojaAtiva && novos > 0 && !naTelaDePedidos && !naHomeLojista && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${novos} pedido(s) novo(s). Ver pedidos`}
+          accessibilityLabel={`${novos === 1 ? '1 pedido novo' : `${novos} pedidos novos`}. Ver pedidos`}
           onPress={() => router.push(TELA_PEDIDOS)}
-          style={[estilos.faixa, { bottom: insets.bottom + 72 }]}
+          style={[estilos.faixa, { bottom: insets.bottom + (emAbaInferior ? 78 : 16) }]}
         >
-          <Text style={estilos.sino}>🔔</Text>
+          <View style={estilos.sinoBox}>
+            <Ionicons name="notifications" size={20} color={cores.branco} />
+          </View>
           <View style={{ flex: 1 }}>
             <Text style={estilos.titulo}>{novos === 1 ? '1 pedido novo' : `${novos} pedidos novos`}</Text>
             <Text style={estilos.texto}>Esperando você aceitar</Text>
@@ -153,7 +158,7 @@ const estilos = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 8,
   },
-  sino: { fontSize: 26 },
+  sinoBox: { width: 38, height: 38, borderRadius: 19, backgroundColor: cores.azulEletrico, alignItems: 'center', justifyContent: 'center' },
   titulo: { color: cores.branco, fontWeight: '800', fontSize: fonte.media },
   texto: { color: cores.azulClaro, fontSize: fonte.pequena + 1 },
   acao: { color: cores.branco, fontWeight: '800', textDecorationLine: 'underline' },

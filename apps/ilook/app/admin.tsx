@@ -3,9 +3,11 @@ import { useRecursos } from '../src/recursos';
 import { useSessao } from '../src/estado/sessao';
 import { router } from 'expo-router';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { formatarReais, mascararDocumento, ROTULO_VEICULO } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
-import { buscarMunicipios, contestacoesAbertas, decidirLoja, lojasEmAnalise, lojasPixPendente, marcarRepassePago, mensagemDeErro, repassesAPagar, validarPixLoja, decidirEntregador, entregadoresEmAnalise, resumoAdmin, documentoEntregadorAdmin, decidirDocumentoEntregador, saquesEntregadoresAdmin, entregasParaRevisaoAdmin, confirmarEntregaRevisadaAdmin, operacoesCidadesAdmin, salvarOperacaoCidadeAdmin } from '../src/api';
+import { vidro } from '../src/componentes/Vidro';
+import { assumirAlertaEmergencia, buscarMunicipios, centralEmergenciaAdmin, contestacoesAbertas, decidirLoja, lojasEmAnalise, lojasPixPendente, marcarRepassePago, mensagemDeErro, painelFundadorAdmin, repassesAPagar, resolverAlertaEmergencia, validarPixLoja, decidirEntregador, entregadoresEmAnalise, resumoAdmin, documentoEntregadorAdmin, decidirDocumentoEntregador, saquesEntregadoresAdmin, entregasParaRevisaoAdmin, confirmarEntregaRevisadaAdmin, operacoesCidadesAdmin, salvarOperacaoCidadeAdmin } from '../src/api';
 import type { ContestacaoAdmin, MinhaLoja, RepasseAdmin, EntregadorAdmin, EntregaRevisaoAdmin, OperacaoCidadeAdmin, Municipio } from '../src/api/tipos';
 import { Botao } from '../src/componentes/Botao';
 import { Campo } from '../src/componentes/Campo';
@@ -16,7 +18,17 @@ import { usarDados } from '../src/usarDados';
 export default function Admin() {
   const recursos = useRecursos();
   const { usuario } = useSessao();
+  const [periodoDias, setPeriodoDias] = useState<0 | 7 | 30>(0);
+  const [mostrarEmergencias, setMostrarEmergencias] = useState(false);
+  const dataInicio = (() => {
+    const d = new Date(Date.now() - periodoDias * 86400000);
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
+  })();
+  const dataFim = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+
   const resumo = usarDados(resumoAdmin, []);
+  const fundador = usarDados(() => painelFundadorAdmin({ de: dataInicio, ate: dataFim }), [dataInicio, dataFim], 30_000);
+  const emergencias = usarDados(() => centralEmergenciaAdmin(), [], 20_000);
   const lojas = usarDados(lojasEmAnalise, []);
   const pix = usarDados(lojasPixPendente, []);
   const contestacoes = usarDados(contestacoesAbertas, []);
@@ -27,13 +39,104 @@ export default function Admin() {
   const operacoes = usarDados(operacoesCidadesAdmin, []);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: cores.fundo }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <Text style={estilos.secao}>Visão geral do Ilook</Text>
+    <ScrollView style={{ flex: 1, backgroundColor: cores.fundoSecundario }} contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}>
+      <View style={estilos.topoFundador}>
+        <View style={{ flex: 1 }}>
+          <Text style={estilos.seloFundador}>ILOOK / ADMINISTRAÇÃO</Text>
+          <Text style={estilos.tituloFundador}>Visão geral</Text>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {([
+            [0, 'Hoje'],
+            [7, '7d'],
+            [30, '30d'],
+          ] as const).map(([dias, rot]) => (
+            <Pressable
+              key={dias}
+              accessibilityRole="button"
+              onPress={() => setPeriodoDias(dias)}
+              style={[estilos.tag, periodoDias === dias && estilos.tagAtiva]}
+            >
+              <Text style={periodoDias === dias ? estilos.tagTextoAtivo : estilos.tagTexto}>{rot}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      {fundador.dados && (
+        <>
+          <View style={[estilos.heroFundador, vidro.escuro]}>
+            <Text style={estilos.heroRotulo}>Receita do iLook</Text>
+            <Text style={estilos.heroValor}>{formatarReais(fundador.dados.receitaPropria.totalBrutoCentavos)}</Text>
+            <View style={estilos.heroLinha}>
+              <Text style={estilos.heroSub}>Comissões e mensalidades</Text>
+              <Text style={estilos.heroPedidos}>{fundador.dados.operacao.pedidosPagos} pedidos</Text>
+            </View>
+          </View>
+
+          <View style={estilos.gradeKpi2x2}>
+            <View style={estilos.kpiCard}>
+              <Text style={estilos.suave}>Mercadorias</Text>
+              <Text style={estilos.kpiValor}>{formatarReais(fundador.dados.vendas.mercadoriaLiquidaCentavos)}</Text>
+            </View>
+            <View style={estilos.kpiCard}>
+              <Text style={estilos.suave}>Custos variáveis</Text>
+              <Text style={estilos.kpiValor}>{formatarReais(fundador.dados.despesas.variaveisCentavos)}</Text>
+            </View>
+            <View style={estilos.kpiCard}>
+              <Text style={estilos.suave}>Contribuição</Text>
+              <Text style={estilos.kpiValor}>{formatarReais(fundador.dados.resultado.contribuicaoPedidosCentavos ?? fundador.dados.resultado.contribuicaoAntesFixosCentavos)}</Text>
+            </View>
+            <View style={estilos.kpiCard}>
+              <Text style={estilos.suave}>Cancelamentos</Text>
+              <Text style={estilos.kpiValor}>{fundador.dados.operacao.pedidosCanceladosOuRecusados}</Text>
+            </View>
+          </View>
+
+          <Text style={estilos.secao}>Operação local</Text>
+          <View style={estilos.operacaoBox}>
+            <View style={{ flex: 1 }}>
+              <Text style={estilos.suave}>Lojas abertas</Text>
+              <Text style={estilos.kpiValor}>{fundador.dados.operacao.lojasAbertas}</Text>
+            </View>
+            <View style={estilos.divisorVertical} />
+            <View style={{ flex: 1, paddingLeft: 12 }}>
+              <Text style={estilos.suave}>Entregadores online</Text>
+              <Text style={estilos.kpiValor}>{fundador.dados.operacao.entregadoresOnline}</Text>
+            </View>
+          </View>
+        </>
+      )}
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setMostrarEmergencias((v) => !v)}
+        style={[estilos.faixaEmergencia, (emergencias.dados?.length ?? 0) === 0 && { backgroundColor: cores.branco, borderColor: cores.borda }]}
+      >
+        <View style={estilos.iconeEmergencia}>
+          <Ionicons name="notifications-outline" size={20} color={(emergencias.dados?.length ?? 0) > 0 ? cores.alerta : cores.azul} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={estilos.titulo}>Central de emergência</Text>
+          <Text style={estilos.suave}>
+            {emergencias.dados?.length
+              ? emergencias.dados.length === 1
+                ? '1 alerta operacional aberto'
+                : `${emergencias.dados.length} alertas operacionais abertos`
+              : 'Nenhum alerta crítico aberto no momento'}
+          </Text>
+        </View>
+        <Ionicons name={mostrarEmergencias ? 'chevron-up' : 'chevron-forward'} size={18} color={cores.azul} />
+      </Pressable>
+
+      {mostrarEmergencias && emergencias.dados && emergencias.dados.map((alerta: any) => (
+        <AlertaEmergenciaCard key={alerta.id} alerta={alerta} aoAtualizar={() => { emergencias.recarregar(); fundador.recarregar(); }} />
+      ))}
+
       {usuario?.admin && recursos.feed && <Botao variante="secundario" titulo="Moderar o Feed" aoTocar={()=>router.push('/admin-feed')} />}
       {usuario?.admin && recursos.rewards && <Botao variante="secundario" titulo="Gerenciar iLook Rewards" aoTocar={()=>router.push('/admin-rewards')} />}
       {resumo.dados && <View style={estilos.cartao}>
         <Text style={estilos.suave}>Lojas aprovadas: {resumo.dados.lojas_ativas} · Em análise: {resumo.dados.lojas_em_analise}</Text>
-        <Text style={estilos.suave}>Pedidos hoje: {resumo.dados.pedidos_hoje} · Vendas concluídas: {formatarReais(Number(resumo.dados.vendas_hoje))}</Text>
         <Text style={estilos.suave}>Pedidos com problema: {resumo.dados.pedidos_com_problema} · Solicitações abertas: {resumo.dados.pos_venda_abertas}</Text>
         <Text style={estilos.suave}>Repasses pendentes: {resumo.dados.repasses_pendentes} · {formatarReais(Number(resumo.dados.repasses_centavos))}</Text>
       </View>}
@@ -118,6 +221,7 @@ function RevisaoEntrega({entrega,aoConcluir}:{entrega:EntregaRevisaoAdmin;aoConc
 const DIAS_SEMANA=['seg','ter','qua','qui','sex','sab','dom'];
 const NOMES_DIAS:Record<string,string>={seg:'Segunda',ter:'Terça',qua:'Quarta',qui:'Quinta',sex:'Sexta',sab:'Sábado',dom:'Domingo'};
 function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmin[];aoSalvar:()=>void}){
+  const [aberto,setAberto]=useState(false);
   const [busca,setBusca]=useState('');const [opcoes,setOpcoes]=useState<Municipio[]>([]);const [municipio,setMunicipio]=useState<Municipio|null>(null);
   const [codigo,setCodigo]=useState('');const [lat,setLat]=useState('');const [lng,setLng]=useState('');const [raio,setRaio]=useState('15');
   const [maxEnt,setMaxEnt]=useState('50');const [maxPed,setMaxPed]=useState('100');
@@ -127,6 +231,7 @@ function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmi
   const [erro,setErro]=useState('');const [ocupado,setOcupado]=useState(false);
   async function pesquisar(){setErro('');try{setOpcoes(await buscarMunicipios(busca));}catch(e){setErro(mensagemDeErro(e));}}
   function carregar(o:OperacaoCidadeAdmin){
+    setAberto(true);
     const m={codigo:o.municipioIbge,nome:o.nome,uf:o.uf,estado:'',regiao:''};setMunicipio(m);setCodigo(o.municipioIbge);setBusca(`${o.nome} - ${o.uf}`);setOpcoes([]);
     setLat(o.centro?.lat.toString()??'');setLng(o.centro?.lng.toString()??'');setRaio(String(o.raioCoberturaKm));setMaxEnt(String(o.maxEntregadores));setMaxPed(String(o.maxPedidosAbertos));setFuso(o.fusoHorario);
     setModos(o.modalidades);setRevisao(o.revisaoJuridicaExterna);setResponsavel(o.responsavelRevisao??'');setReferencia(o.referenciaRevisao??'');setAtivo(o.ativo);
@@ -139,7 +244,8 @@ function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmi
     catch(e){setErro(mensagemDeErro(e));}finally{setOcupado(false);}
   }
   return <>
-    <View style={estilos.cartao}>
+    <Botao titulo={aberto ? 'Ocultar formulário de cidade' : 'Configurar cidade operacional'} variante="secundario" aoTocar={() => setAberto((v) => !v)} />
+    {aberto && <View style={estilos.cartao}>
       <Text style={estilos.titulo}>{municipio?`Configurar ${municipio.nome}/${municipio.uf}`:'Nova cidade operacional'}</Text>
       <Campo rotulo="Buscar município" valor={busca} aoMudar={(v)=>{setBusca(v);setMunicipio(null);setCodigo('');}} dica="Digite pelo menos 2 letras e escolha um resultado IBGE." />
       <Botao titulo="Buscar cidades" variante="secundario" aoTocar={()=>void pesquisar()} />
@@ -147,7 +253,10 @@ function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmi
       <Campo rotulo="Latitude do centro de cobertura" valor={lat} aoMudar={setLat} teclado="decimal-pad" dica="Informe coordenadas conferidas no mapa; não use um valor aproximado inventado." />
       <Campo rotulo="Longitude do centro de cobertura" valor={lng} aoMudar={setLng} teclado="decimal-pad" />
       <Campo rotulo="Raio máximo de atendimento (km)" valor={raio} aoMudar={setRaio} teclado="decimal-pad" />
-      <View style={estilos.linha}><Text style={estilos.suave}>Modalidades permitidas</Text>{(['BICICLETA','MOTO','CARRO'] as const).map((v)=><Pressable key={v} onPress={()=>setModos((a)=>a.includes(v)?a.filter((x)=>x!==v):[...a,v])} style={[estilos.tag,modos.includes(v)&&estilos.tagAtiva]}><Text style={modos.includes(v)?estilos.tagTextoAtivo:estilos.tagTexto}>{v}</Text></Pressable>)}</View>
+      <View style={{ gap: 6 }}>
+        <Text style={estilos.suave}>Modalidades permitidas</Text>
+        <View style={estilos.linha}>{(['BICICLETA','MOTO','CARRO'] as const).map((v)=><Pressable key={v} onPress={()=>setModos((a)=>a.includes(v)?a.filter((x)=>x!==v):[...a,v])} style={[estilos.tag,modos.includes(v)&&estilos.tagAtiva]}><Text style={modos.includes(v)?estilos.tagTextoAtivo:estilos.tagTexto}>{v}</Text></Pressable>)}</View>
+      </View>
       <Campo rotulo="Máximo de entregadores em corridas" valor={maxEnt} aoMudar={setMaxEnt} teclado="number-pad" />
       <Campo rotulo="Máximo de pedidos simultâneos" valor={maxPed} aoMudar={setMaxPed} teclado="number-pad" />
       <Text style={estilos.titulo}>Horários por dia</Text>
@@ -163,7 +272,7 @@ function OperacaoCidadeForm({existentes,aoSalvar}:{existentes:OperacaoCidadeAdmi
       <Text style={estilos.suave}>A cobertura V1 é um círculo a partir do centro informado. O responsável confirma que a validação ocorreu fora do sistema. O iLook não declara conformidade legal.</Text>
       <Botao titulo="Salvar configuração da cidade" carregando={ocupado} aoTocar={()=>void salvar()} />
       {!!erro&&<Text style={estilos.erro}>{erro}</Text>}
-    </View>
+    </View>}
     {existentes.map((o)=><View key={o.municipioIbge} style={estilos.cartao}>
       <Text style={estilos.titulo}>{o.nome}/{o.uf} · {o.ativo?'Operação ativa':'Desativada'}</Text>
       <Text style={estilos.suave}>Raio {o.raioCoberturaKm} km · {o.modalidades.join(', ')||'sem modalidades'} · {o.maxEntregadores} entregadores · até {o.maxPedidosAbertos} pedidos</Text>
@@ -349,7 +458,83 @@ function Repasse({ repasse: r, aoPagar }: { repasse: RepasseAdmin; aoPagar: () =
   );
 }
 
+function AlertaEmergenciaCard({ alerta, aoAtualizar }: { alerta: any; aoAtualizar: () => void }) {
+  const [motivo, setMotivo] = useState('');
+  const [erro, setErro] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+
+  async function assumir() {
+    setErro('');
+    setOcupado(true);
+    try {
+      await assumirAlertaEmergencia(alerta.id, Number(alerta.versao ?? 1));
+      aoAtualizar();
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function resolver() {
+    setErro('');
+    setOcupado(true);
+    try {
+      await resolverAlertaEmergencia(alerta.id, motivo, Number(alerta.versao ?? 1));
+      setMotivo('');
+      aoAtualizar();
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  const rotuloUrgencia: Record<string, string> = { CRITICA: 'Crítica', ALTA: 'Alta', MEDIA: 'Média' };
+  const rotuloStatus: Record<string, string> = { ABERTO: 'Aberto', EM_ATENDIMENTO: 'Em atendimento', RESOLVIDO: 'Resolvido' };
+
+  return (
+    <View style={[estilos.cartao, { borderColor: cores.alerta }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <View style={{ backgroundColor: alerta.urgencia === 'CRITICA' ? cores.erroClaro : cores.alertaClaro, paddingHorizontal: 8, paddingVertical: 3, borderRadius: raio.pilula }}>
+          <Text style={{ color: alerta.urgencia === 'CRITICA' ? cores.erro : cores.alerta, fontSize: fonte.pequena, fontWeight: '800' }}>
+            {rotuloUrgencia[alerta.urgencia] ?? alerta.urgencia}
+          </Text>
+        </View>
+        <Text style={estilos.suave}>{rotuloStatus[alerta.status] ?? alerta.status}{alerta.responsavel_nome ? ` · ${alerta.responsavel_nome}` : ''}</Text>
+      </View>
+      <Text style={estilos.titulo}>{alerta.titulo}</Text>
+      <Text style={estilos.suave}>{alerta.resumo}</Text>
+      <Text style={estilos.suave}>Próxima ação: {alerta.proxima_acao}</Text>
+      {alerta.status === 'ABERTO' && <Botao titulo="Assumir caso" variante="secundario" carregando={ocupado} aoTocar={() => void assumir()} />}
+      {alerta.status === 'EM_ATENDIMENTO' && (
+        <>
+          <Campo rotulo="Justificativa da resolução" valor={motivo} aoMudar={setMotivo} dica="Descreva a ação tomada (mínimo 10 caracteres)." />
+          <Botao titulo="Marcar como resolvido" carregando={ocupado} desativado={motivo.trim().length < 10} aoTocar={() => void resolver()} />
+        </>
+      )}
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
 const estilos = StyleSheet.create({
+  topoFundador: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  seloFundador: { fontSize: 11, fontWeight: '800', letterSpacing: 0.9, color: cores.azulEletrico },
+  tituloFundador: { fontSize: fonte.grande, fontWeight: '900', color: cores.azul, marginTop: 2 },
+  heroFundador: { borderRadius: raio.lg, padding: 20, gap: 6 },
+  heroRotulo: { color: cores.azulTextoClaro, fontSize: fonte.normal, fontWeight: '600' },
+  heroValor: { color: cores.branco, fontSize: 34, fontWeight: '900' },
+  heroLinha: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
+  heroSub: { color: cores.azulClaro, fontSize: fonte.pequena + 1 },
+  heroPedidos: { color: cores.branco, fontWeight: '800', fontSize: fonte.pequena + 1 },
+  gradeKpi2x2: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  kpiCard: { flexBasis: '47%', flexGrow: 1, backgroundColor: cores.branco, borderRadius: raio.lg, padding: 14, gap: 4, borderWidth: 1, borderColor: cores.borda },
+  kpiValor: { fontSize: fonte.titulo - 2, fontWeight: '900', color: cores.azul },
+  operacaoBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: cores.branco, borderRadius: raio.lg, padding: 16, borderWidth: 1, borderColor: cores.borda },
+  divisorVertical: { width: 1, height: 38, backgroundColor: cores.borda },
+  faixaEmergencia: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: cores.alertaClaro, borderRadius: raio.lg, padding: 14, borderWidth: 1, borderColor: '#F3D28B' },
+  iconeEmergencia: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#FCE9BE', alignItems: 'center', justifyContent: 'center' },
   secao: { fontSize: fonte.media + 1, fontWeight: '800', color: cores.azulEscuro, marginTop: 4 },
   cartao: { backgroundColor: cores.branco, borderRadius: raio.lg, padding: 14, gap: 6, borderWidth: 1, borderColor: cores.borda },
   titulo: { fontWeight: '800', color: cores.texto, fontSize: fonte.normal + 1 },

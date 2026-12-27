@@ -1,0 +1,22 @@
+iLook • Identidade visual e telas para Divinópolis
+
+Extraia a pasta inteira e abra Galeria-iLook.html. Você pode filtrar as telas por perfil, tocar em uma delas para ampliar e usar as setas para percorrer a seleção. A galeria funciona sem internet.
+
+01-Play-Store
+Ícone do iLook em PNG de 32 bits, 512 × 512 px.
+Capa horizontal em PNG de 24 bits, 1.024 × 500 px.
+
+02-Cliente, 03-Lojista e 04-Entregador
+Dez telas para o cliente, duas para lojistas, uma de administração e três para o entregador. Cada PNG tem 1.080 × 2.160 px. A tela 13 é exclusiva da administração.
+
+05-Apresentacao
+Visão geral das 16 telas e apresentação da campanha em três celulares.
+
+06-Originais
+Versões em alta resolução do símbolo, da campanha, das fotos e dos produtos.
+
+Referências de interface
+Azul-marinho #071B49, azul elétrico #155EEF, branco #FFFFFF, cinza-azulado #F3F6FB.
+O efeito de vidro está concentrado nas barras e nos controles sobre fotos e mapas.
+
+As telas são propostas visuais com dados fictícios e mapas ilustrativos. Mantenha as funções e regras reais ao implementar o design. Para a ficha da Google Play, use capturas que mostrem a experiência da versão que será disponibilizada. As ilustrações não comprovam a implantação de recursos, pagamentos ou publicação de aplicativos.

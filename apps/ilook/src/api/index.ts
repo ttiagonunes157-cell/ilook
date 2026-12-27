@@ -252,6 +252,25 @@ export const confirmarEntregaRevisadaAdmin = (id:string,motivo:string) => chamar
 export const operacoesCidadesAdmin = () => chamar<OperacaoCidadeAdmin[]>('GET','/admin/operacoes/cidades');
 export const salvarOperacaoCidadeAdmin = (dados:{municipioIbge:string;ativo:boolean;centro:{lat:number;lng:number};raioCoberturaKm:number;modalidades:('BICICLETA'|'MOTO'|'CARRO')[];maxEntregadores:number;maxPedidosAbertos:number;fusoHorario:string;horarios:Record<string,{abre:string;fecha:string;fechado?:boolean}>;revisaoJuridicaExterna:boolean;responsavelRevisao:string;referenciaRevisao?:string}) => chamar<OperacaoCidadeAdmin>('PUT','/admin/operacoes/cidades',dados);
 export const resumoAdmin = () => chamar<any>('GET','/admin/resumo');
+export const painelFundadorAdmin = (filtros: { de?: string; ate?: string; cidadeIbge?: string; lojaId?: string } = {}) => {
+  const q = new URLSearchParams();
+  if (filtros.de) q.set('de', filtros.de);
+  if (filtros.ate) q.set('ate', filtros.ate);
+  if (filtros.cidadeIbge) q.set('cidadeIbge', filtros.cidadeIbge);
+  if (filtros.lojaId) q.set('lojaId', filtros.lojaId);
+  return chamar<any>('GET', `/admin/fundador${q.size ? `?${q.toString()}` : ''}`);
+};
+export const centralEmergenciaAdmin = (status?: string) =>
+  chamar<any[]>('GET', `/admin/emergencias${status ? `?status=${encodeURIComponent(status)}` : ''}`);
+export const assumirAlertaEmergencia = (id: string, versao: number) =>
+  chamar<any>('POST', `/admin/emergencias/${id}/assumir`, { versao });
+export const resolverAlertaEmergencia = (id: string, motivo: string, versao: number) =>
+  chamar<any>('POST', `/admin/emergencias/${id}/resolver`, { motivo, versao });
+export const registrarVendaBalcao = (produtoId: string, dados: { variacao?: string | null; quantidade?: number; pausarVariante?: boolean }) =>
+  chamar<{ produtoId: string; variacao: string | null; saldoRestante: number; disponivel: boolean; pausadoPorEstoque: boolean }>('POST', `/minha-loja/produtos/${produtoId}/baixa-balcao`, dados);
+export const qualidadeMinhaLoja = () => chamar<any>('GET', '/minha-loja/qualidade');
+export const verificarVersaoApp = (pacote: 'com.ilook.app' | 'com.ilook.entregador', versionCode: number) =>
+  chamar<{ status: 'ATUALIZADO' | 'RECOMENDADA' | 'OBRIGATORIA'; obrigatoria: boolean; urlLoja: string; mensagem: string }>('GET', `/app/versao?pacote=${encodeURIComponent(pacote)}&versionCode=${versionCode}`);
 export const decidirLoja = (id: string, aprovar: boolean, motivo?: string) => chamar<MinhaLoja>('POST', `/admin/lojas/${id}/decisao`, { aprovar, motivo });
 export const repassesAPagar = () => chamar<RepasseAdmin[]>('GET', '/admin/repasses?status=A_PAGAR');
 export const marcarRepassePago = (id: string, comprovante: string) => chamar<void>('POST', `/admin/repasses/${id}/pago`, { comprovante });

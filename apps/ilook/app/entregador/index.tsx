@@ -182,7 +182,7 @@ export default function ModoEntregador() {
       )}
       {eu.situacao === 'BLOQUEADO' && (
         <Cartao icone="lock-closed-outline" titulo="Acesso bloqueado" cor={cores.erro}>
-          <Text style={estilos.texto}>{eu.motivo ?? 'Fale com o suporte do Ilook.'}</Text>
+          <Text style={estilos.texto}>{eu.motivo ?? 'Fale com o suporte do iLook.'}</Text>
         </Cartao>
       )}
 
@@ -253,16 +253,30 @@ export default function ModoEntregador() {
             ofertas.map((o, i) => (
               <Surgir key={o.pedidoId} ordem={i} estilo={estilos.cartao}>
                 <View style={estilos.linha}>
-                  <Text style={estilos.valor}>{formatarReais(o.valorCentavos)}</Text>
-                  {o.acrescimoCentavos > 0 && <Text style={estilos.extra}>+{formatarReais(o.acrescimoCentavos)} de incentivo</Text>}
+                  <Text style={estilos.seloOferta}>NOVA OFERTA</Text>
+                  {o.acrescimoCentavos > 0 && <Text style={estilos.extra}>+{formatarReais(o.acrescimoCentavos)} incentivo</Text>}
                 </View>
-                <Text style={estilos.texto}>
-                  <Text style={{ fontWeight: '700' }}>{o.loja.nome}</Text> · {o.loja.bairro}
-                </Text>
-                <Text style={estilos.texto}>
-                  Entregar em {o.destino.bairro} · {o.itens} {o.itens === 1 ? 'item' : 'itens'}
-                </Text>
-                {o.distanciaColetaMetros != null && <Text style={estilos.nota}>A {(o.distanciaColetaMetros / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km da loja</Text>}
+                <Text style={estilos.valorOferta}>{formatarReais(o.valorCentavos)}</Text>
+                <View style={estilos.linhaRota}>
+                  <View style={estilos.iconeRota}><Ionicons name="storefront-outline" size={18} color={cores.azulEletrico} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={estilos.nota}>
+                      Retirada{o.distanciaColetaMetros != null ? ` · ${(o.distanciaColetaMetros / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km de você` : ''}
+                    </Text>
+                    <Text style={estilos.localRota}>{o.loja.nome} · {o.loja.bairro}</Text>
+                  </View>
+                </View>
+                <View style={estilos.linhaRota}>
+                  <View style={estilos.iconeRota}><Ionicons name="home-outline" size={18} color={cores.azul} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={estilos.nota}>Entrega</Text>
+                    <Text style={estilos.localRota}>{o.destino.bairro}</Text>
+                  </View>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="cube-outline" size={16} color={cores.azulEletrico} />
+                  <Text style={estilos.nota}>{o.itens} {o.itens === 1 ? 'item' : 'itens'}</Text>
+                </View>
                 <Botao titulo="Aceitar corrida" carregando={ocupado} aoTocar={() => fazer(() => api.aceitarCorrida(o.pedidoId))} />
               </Surgir>
             ))
@@ -506,6 +520,11 @@ const estilos = StyleSheet.create({
   rotulo: { color: cores.textoSuave, fontSize: fonte.pequena + 1, fontWeight: '700', textTransform: 'uppercase' },
   nota: { color: cores.textoSuave, fontSize: fonte.pequena + 1 },
   valor: { fontSize: fonte.titulo, fontWeight: '800', color: cores.sucesso },
+  seloOferta: { fontSize: 11, fontWeight: '800', letterSpacing: 0.9, color: cores.azulEletrico },
+  valorOferta: { fontSize: 30, fontWeight: '900', color: cores.azul },
+  linhaRota: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  iconeRota: { width: 38, height: 38, borderRadius: 19, backgroundColor: cores.azulClaro, alignItems: 'center', justifyContent: 'center' },
+  localRota: { fontWeight: '800', color: cores.azul, fontSize: fonte.normal },
   extra: { color: cores.sucesso, fontWeight: '700', backgroundColor: cores.sucessoClaro, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
   erro: { color: cores.erro, textAlign: 'center' },
   bloco: { gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: cores.borda },
