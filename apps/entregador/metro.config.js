@@ -6,25 +6,29 @@ const path = require('path');
 const config = getDefaultConfig(__dirname);
 const pacotes = path.resolve(__dirname, '../../packages');
 const appComprador = path.resolve(__dirname, '../ilook');
+const nodeModulesEntregador = path.resolve(__dirname, 'node_modules');
 const reactUnico = path.resolve(__dirname, 'node_modules/react');
 
 config.watchFolders = [pacotes, appComprador];
+config.resolver.nodeModulesPaths = [nodeModulesEntregador];
 config.resolver.extraNodeModules = {
   '@ilook/shared': path.join(pacotes, 'shared'),
   '@ilook/ui': path.join(pacotes, 'ui'),
 };
 
-// As telas compartilhadas ficam dentro de apps/ilook, que tem seu próprio
-// node_modules. Força todo o código (inclusive esse app compartilhado) a usar
-// a única instância React do aplicativo Entregador; sem isso o React Native Web
-// enxerga dois dispatchers e a tela quebra com “Invalid hook call”.
+// As telas compartilhadas ficam dentro de apps/ilook. No EAS Build da nuvem,
+// somente apps/entregador/node_modules existe (e localmente evita duas instâncias React).
+// Redireciona qualquer import de pacote (não-relativo) vindo de apps/ilook ou packages
+// para resolver sempre a partir de apps/entregador/node_modules.
 const resolverPadrao = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, nomeModulo, plataforma) => {
-  // Os hooks das telas compartilhadas precisam do mesmo contexto do Stack
-  // do Entregador. Resolver pelo diretório do comprador cria outro Router.
-  if (nomeModulo === 'expo-router' || nomeModulo.startsWith('expo-router/') ||
+  const ehImportPacote = !nomeModulo.startsWith('.') && !nomeModulo.startsWith('/') && !path.isAbsolute(nomeModulo);
+  const origemExterna = context.originModulePath &&
+    (context.originModulePath.startsWith(appComprador) || context.originModulePath.startsWith(pacotes)) &&
+    !context.originModulePath.includes(`${path.sep}node_modules${path.sep}`);
+  if (ehImportPacote && (origemExterna || nomeModulo === 'expo-router' || nomeModulo.startsWith('expo-router/') ||
       nomeModulo === 'react-native' || nomeModulo === 'react-native-web' ||
-      nomeModulo === 'react-native-safe-area-context') {
+      nomeModulo === 'react-native-safe-area-context')) {
     context = { ...context, originModulePath: path.join(__dirname, 'app', '_layout.tsx') };
   }
   if (nomeModulo === 'react' || nomeModulo.startsWith('react/')) {

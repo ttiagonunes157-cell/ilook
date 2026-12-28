@@ -7,6 +7,7 @@ const config = getDefaultConfig(__dirname);
 const pacotes = path.resolve(__dirname, '../../packages');
 
 config.watchFolders = [pacotes];
+config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 config.resolver.extraNodeModules = {
   '@ilook/shared': path.join(pacotes, 'shared'),
   '@ilook/ui': path.join(pacotes, 'ui'),
