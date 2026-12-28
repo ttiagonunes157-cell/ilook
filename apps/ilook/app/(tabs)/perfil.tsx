@@ -14,6 +14,7 @@ import { useSessao } from '../../src/estado/sessao';
 import { useLocalizacao } from '../../src/estado/localizacao';
 import { useRecursos } from '../../src/recursos';
 import { mensagemDeErro } from '../../src/api';
+import { ESTUDIO_SONS_ATIVO } from '../../src/sons';
 
 const SITUACAO = { EM_ANALISE: 'Em análise', APROVADA: 'Aprovada', REPROVADA: 'Reprovada' } as const;
 
@@ -32,6 +33,9 @@ export default function Perfil() {
       <Text style={estilos.textoVisitante}>Acompanhe seus pedidos, salve seus favoritos e gerencie seus endereços.</Text>
       <Botao titulo="Entrar" aoTocar={() => router.push('/entrar')} estilo={{ alignSelf: 'stretch', marginTop: 8 }} />
       <Botao titulo="Criar conta" variante="secundario" aoTocar={() => router.push('/cadastro')} estilo={{ alignSelf: 'stretch' }} />
+      {ESTUDIO_SONS_ATIVO && (
+        <Botao titulo="Estúdio Sonoro (Homologação)" variante="secundario" aoTocar={() => router.push('/dev-sons')} estilo={{ alignSelf: 'stretch' }} />
+      )}
       <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname: '/termos', params: { doc: 'PRIVACIDADE' } })} estilo={{ marginTop: 10 }}><Text style={estilos.link}>Política de Privacidade</Text></Tocavel>
       <Tocavel accessibilityRole="link" onPress={() => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } })}><Text style={estilos.link}>Termos de Uso</Text></Tocavel>
     </ScrollView>
@@ -49,6 +53,9 @@ export default function Perfil() {
   ] as const;
   const itensConfig = [
     { icone: 'volume-high-outline', nome: 'Sons e vibração', detalhe: 'Notificações, alertas, microinterações e modo silencioso', aoTocar: () => router.push('/configuracoes-sons') },
+    ...(ESTUDIO_SONS_ATIVO
+      ? [{ icone: 'musical-notes-outline', nome: 'Estúdio Sonoro (Homologação)', detalhe: 'Compare as 12 propostas e ouça todos os 34 eventos', aoTocar: () => router.push('/dev-sons') }]
+      : []),
     { icone: 'help-circle-outline', nome: 'Ajuda e suporte', detalhe: 'Dúvidas frequentes sobre compras', aoTocar: () => router.push('/suporte') },
     { icone: 'information-circle-outline', nome: 'Sobre o iLook', detalhe: 'Conheça o aplicativo', aoTocar: () => router.push('/sobre') },
     { icone: 'document-text-outline', nome: 'Termos de Uso', detalhe: 'Consulte as regras do aplicativo', aoTocar: () => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } }) },

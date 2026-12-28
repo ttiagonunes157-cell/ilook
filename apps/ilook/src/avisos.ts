@@ -53,12 +53,28 @@ export async function ligarNotificacoes(): Promise<{ situacao: SituacaoPush; err
         vibrationPattern: [0, 260, 120, 260],
         lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
       });
+      await N.setNotificationChannelAsync('lembrete_loja', {
+        name: 'Lembrete de pedido aguardando aceite',
+        importance: N.AndroidImportance.MAX,
+        sound: 'loja_lembrete_aceite.wav',
+        enableVibrate: true,
+        vibrationPattern: [0, 180, 100, 180],
+        lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      });
       await N.setNotificationChannelAsync('corridas', {
         name: 'Novas corridas (Entregador)',
         importance: N.AndroidImportance.MAX,
         sound: 'ent_nova_corrida.wav',
         enableVibrate: true,
         vibrationPattern: [0, 320, 110, 320, 110, 220],
+        lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      });
+      await N.setNotificationChannelAsync('ganhos', {
+        name: 'Ganhos e repasses',
+        importance: N.AndroidImportance.HIGH,
+        sound: 'ent_ganhos_carteira.wav',
+        enableVibrate: true,
+        vibrationPattern: [0, 40, 50, 80],
         lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
       });
       await N.setNotificationChannelAsync('compras', {

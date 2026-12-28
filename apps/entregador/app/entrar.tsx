@@ -7,6 +7,7 @@ import { Campo } from '../../ilook/src/componentes/Campo';
 import { mensagemDeErro } from '../../ilook/src/api';
 import { useSessao } from '../../ilook/src/estado/sessao';
 import { IdentidadeGoogle } from '../../ilook/src/componentes/IdentidadeGoogle';
+import { ESTUDIO_SONS_ATIVO } from '../../ilook/src/sons';
 
 export default function EntrarEntregador() {
   const { entrar } = useSessao();
@@ -31,6 +32,9 @@ export default function EntrarEntregador() {
         <Botao titulo="Entrar" aoTocar={enviar} carregando={carregando} />
         <IdentidadeGoogle aoEntrar={()=>router.replace('/entregador')}/>
         <Botao titulo="Criar cadastro de entregador" variante="secundario" aoTocar={() => router.push('/entregador/cadastro')} />
+        {ESTUDIO_SONS_ATIVO && (
+          <Botao titulo="Estúdio Sonoro (Homologação)" variante="secundario" aoTocar={() => router.push('/dev-sons')} />
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

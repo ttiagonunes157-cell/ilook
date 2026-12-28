@@ -5,6 +5,7 @@ import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
 import { vidro } from '../../src/componentes/Vidro';
 import { alternarFavorito, meusFavoritos, obterLoja } from '../../src/api';
+import { tocarSom } from '../../src/sons';
 import type { Produto } from '../../src/api/tipos';
 import { Etiqueta } from '../../src/componentes/AvisoDev';
 import { LogoLoja } from '../../src/componentes/CartaoLoja';
@@ -82,7 +83,7 @@ export default function TelaLoja() {
           </View>
         </View>
         <View style={estilos.acoes}>
-          {usuario && <Botao titulo={favorita?'♥ Favorita':'♡ Favoritar loja'} variante="secundario" aoTocar={async()=>{const r=await alternarFavorito('LOJA',loja.id);setFavorita(r.favorito);}} estilo={{flex:1}}/>}
+          {usuario && <Botao titulo={favorita?'♥ Favorita':'♡ Favoritar loja'} variante="secundario" aoTocar={async()=>{const r=await alternarFavorito('LOJA',loja.id);setFavorita(r.favorito);if(r.favorito)void tocarSom('cli_favorito');}} estilo={{flex:1}}/>}
           {!!loja.retiradaHabilitada && <Text style={estilos.etiqueta}>Retirada disponível</Text>}
         </View>
         {!abertaAgora && <Text style={estilos.fechada}>Loja fechada agora. Confira o horário antes de voltar.</Text>}

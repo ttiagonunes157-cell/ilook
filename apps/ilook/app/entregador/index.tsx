@@ -331,6 +331,7 @@ export default function ModoEntregador() {
               await api.consentirLocalizacaoEntregador();
               try{
                 await api.ficarDisponivel(true);
+                void tocarSom('ent_online_ativado');
                 if(Platform.OS!=='web'&&!await iniciarRastreamentoEmSegundoPlano()) throw new Error('Confira a permissão de rastreio em segundo plano e o GPS.');
               }catch(erro){await api.revogarLocalizacaoEntregador().catch(()=>undefined);await pararRastreamentoEmSegundoPlano();throw erro;}
             });
@@ -472,9 +473,19 @@ function CardCorrida({
           desativado={(c.status === 'ENTREGADOR_NO_DESTINO' && codigo.length !== 4) || (c.status === 'ENTREGADOR_NA_LOJA' && codigoRetirada.length !== 4)}
           aoTocar={() =>
             fazer(async () => {
-              if (etapa.proximo === 'EM_ROTA') return api.confirmarColeta(c.pedidoId, codigoRetirada);
-              if (etapa.proximo) return api.mudarCorrida(c.pedidoId, etapa.proximo);
+              if (etapa.proximo === 'EM_ROTA') {
+                await api.confirmarColeta(c.pedidoId, codigoRetirada);
+                void tocarSom('ent_coleta_confirmada');
+                return;
+              }
+              if (etapa.proximo) {
+                await api.mudarCorrida(c.pedidoId, etapa.proximo);
+                if (etapa.proximo === 'ENTREGADOR_NA_LOJA') void tocarSom('ent_chegada_loja');
+                else if (etapa.proximo === 'ENTREGADOR_NO_DESTINO') void tocarSom('ent_aproximacao_destino');
+                return;
+              }
               await api.finalizarCorrida(c.pedidoId, codigo);
+              void tocarSom('ent_entrega_concluida');
               aoEntregar(c.valorCentavos);
             })
           }

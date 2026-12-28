@@ -26,6 +26,7 @@ import { useCarrinho } from '../src/estado/carrinho';
 import { useSessao } from '../src/estado/sessao';
 import { useRecursos } from '../src/recursos';
 import { BeneficiosRewards, useToqueRewards } from '../src/componentes/BeneficiosRewards';
+import { tocarSom } from '../src/sons';
 
 type Endereco = FormEndereco;
 const chaveCidade = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/[^a-z0-9]/g, '');
@@ -76,6 +77,7 @@ export default function Checkout() {
       if (tentativa !== tentativaCupom.current) return;
       setCupom({ codigo: r.codigo, descontoCentavos: r.descontoCentavos });
       setCupomStatus(`Desconto de ${formatarReais(r.descontoCentavos)} aplicado.`);
+      void tocarSom('cli_cupom_aplicado');
       confirmarToque();
     } catch (e) {
       if (tentativa === tentativaCupom.current) setCupomStatus(mensagemDeErro(e));

@@ -15,6 +15,7 @@ import { ResultadosFoto } from '../src/componentes/ResultadosFoto';
 import { Esqueleto, Surgir, Tocavel } from '../src/animacao';
 import { INTEIRA, escolherFoto, liberarFoto, modos, procurarFoto,
   type Area, type Busca, type Filtros, type FotoLocal, type Sugestao } from '../src/buscaFoto';
+import { tocarSom } from '../src/sons';
 
 function Opcao({children, ativa, tocar}: {children:ReactNode; ativa?:boolean; tocar:()=>void}) {
   return <Tocavel accessibilityRole="button" accessibilityState={{selected:!!ativa}} onPress={tocar}
@@ -111,6 +112,7 @@ function Pesquisa({codigo,nome}: {codigo:string;nome:string}) {
       const r = await procurarFoto(foto,area,codigo,filtros,atual);
       if (!atual() || !r) return;
       setResposta(r); setCategorias(r.categorias);
+      if (r.resultados.length > 0 || r.alternativas.length > 0) void tocarSom('cli_busca_foto_encontrada');
       if (area===INTEIRA || !sugestoes.length) {
         setSugestoes(r.regioes.map(a => ({cor:a.cor,x:area.x+a.x*area.largura,y:area.y+a.y*area.altura,
           largura:area.largura*a.largura,altura:area.altura*a.altura})));

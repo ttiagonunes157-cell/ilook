@@ -20,7 +20,8 @@ module.exports = ({ config }) => {
     if (['preview','teste-fechado'].includes(perfil) && (url.origin !== 'https://' + staging || url.pathname !== '/')) {
       throw new Error('O perfil de teste deve usar a API de homologação do iLook.');
     }
-    if (process.env.EAS_BUILD_PLATFORM === 'android' && !androidMapsKey) {
+    const permitirPreviewSemMaps = perfil === 'preview' && process.env.EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS === '1';
+    if (process.env.EAS_BUILD_PLATFORM === 'android' && !androidMapsKey && !permitirPreviewSemMaps) {
       throw new Error('Defina GOOGLE_MAPS_ANDROID_API_KEY no ambiente EAS; a chave deve estar restrita ao pacote e ao certificado Android deste app.');
     }
   }

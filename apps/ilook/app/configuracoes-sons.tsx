@@ -6,6 +6,7 @@ import { cores, fonte, raio } from '@ilook/ui';
 import { Botao } from '../src/componentes/Botao';
 import {
   carregarPreferenciasSom,
+  ESTUDIO_SONS_ATIVO,
   PREFERENCIAS_PADRAO,
   salvarPreferenciasSom,
   tocarSom,
@@ -94,11 +95,11 @@ export default function ConfiguracoesSons() {
       </View>
 
       <View style={estilos.acoes}>
-        <Botao titulo="Testar assinatura sonora iLook" aoTocar={() => void tocarSom('proposta_b_premium', { forcar: true })} />
+        <Botao titulo="Testar assinatura sonora iLook" aoTocar={() => void tocarSom('prop_04_premium_instrumental', { forcar: true })} />
         <Botao titulo="Testar alerta de corrida" variante="secundario" aoTocar={() => void tocarSom('ent_nova_corrida', { forcar: true })} />
-        {__DEV__ && (
+        {ESTUDIO_SONS_ATIVO && (
           <Botao
-            titulo="Abrir estúdio de demonstração sonora (DEV)"
+            titulo="Abrir estúdio sonoro (12 propostas + 34 eventos)"
             variante="secundario"
             aoTocar={() => router.push('/dev-sons')}
           />

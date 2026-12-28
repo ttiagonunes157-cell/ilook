@@ -29,6 +29,7 @@ import { usarDados } from '../../src/usarDados';
 import { horaCurta } from '../../src/util';
 import { Campo } from '../../src/componentes/Campo';
 import { useCarrinho } from '../../src/estado/carrinho';
+import { tocarSom } from '../../src/sons';
 
 function mensagemDoDinheiro(p: Pedido): string {
   const foiPago = p.historico.some((h) => h.status === 'PAGO');
@@ -114,8 +115,15 @@ export default function AcompanharPedido() {
   }, [pedido?.id, pedido?.status]);
   useEffect(() => {
     if (!pedido) return;
-    if (statusAnterior.current === 'AGUARDANDO_PAGAMENTO' && pedido.status !== 'AGUARDANDO_PAGAMENTO' && !STATUS_DE_ERRO.includes(pedido.status)) {
+    const anterior = statusAnterior.current;
+    if (anterior === 'AGUARDANDO_PAGAMENTO' && pedido.status !== 'AGUARDANDO_PAGAMENTO' && !STATUS_DE_ERRO.includes(pedido.status)) {
       setAcabouDePagar(true);
+      void tocarSom('cli_pagamento_aprovado');
+    } else if (anterior && anterior !== pedido.status) {
+      if (pedido.status === 'ACEITO' || pedido.status === 'EM_PREPARO') void tocarSom('cli_pedido_aceito');
+      else if (pedido.status === 'EM_ROTA') void tocarSom('cli_saiu_entrega');
+      else if (pedido.status === 'ENTREGADOR_NO_DESTINO') void tocarSom('cli_entregador_chegando');
+      else if (pedido.status === 'ENTREGUE') void tocarSom('cli_entrega_concluida');
     }
     statusAnterior.current = pedido.status;
   }, [pedido?.status]);
@@ -149,6 +157,7 @@ export default function AcompanharPedido() {
     if (!pedido?.pagamento.pixCopiaECola) return;
     await Clipboard.setStringAsync(pedido.pagamento.pixCopiaECola);
     setCopiado(true);
+    void tocarSom('cli_pagamento_pix_gerado');
   }
 
   async function abrirPaginaDoPix() {

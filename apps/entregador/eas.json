@@ -12,7 +12,11 @@
       }
     },
     "preview": {
-      "env": { "EXPO_PUBLIC_API_URL": "https://ilook-api-staging.onrender.com" },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://ilook-api-staging.onrender.com",
+        "EXPO_PUBLIC_STUDIO_SONS": "1",
+        "EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS": "1"
+      },
       "distribution": "internal",
       "environment": "preview",
       "android": {
@@ -21,11 +25,20 @@
     },
     "teste-fechado": {
       "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://ilook-api-staging.onrender.com",
+        "EXPO_PUBLIC_STUDIO_SONS": "0",
+        "EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS": "0"
+      },
       "distribution": "store",
       "environment": "preview",
       "android": { "buildType": "app-bundle" }
     },
     "production": {
+      "env": {
+        "EXPO_PUBLIC_STUDIO_SONS": "0",
+        "EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS": "0"
+      },
       "distribution": "store",
       "environment": "production",
       "android": {

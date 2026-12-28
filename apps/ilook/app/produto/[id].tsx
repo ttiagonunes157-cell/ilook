@@ -7,6 +7,7 @@ import { cores, fonte, raio } from '@ilook/ui';
 import { vidro } from '../../src/componentes/Vidro';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { alternarFavorito, cotarFreteNacional, mensagemDeErro, meusFavoritos, obterProduto } from '../../src/api';
+import { tocarSom } from '../../src/sons';
 import type { CotacaoFreteNacional, ItemCarrinho } from '../../src/api/tipos';
 import { ErroCarregar } from '../../src/componentes/Carregando';
 import { Surgir, Tocavel } from '../../src/animacao';
@@ -79,7 +80,7 @@ export default function TelaProduto() {
   async function alternar() {
     if (!usuario) { router.push({ pathname: '/entrar', params: { voltar: `/produto/${produto.id}` } }); return; }
     setErroFavorito('');
-    try { const r = await alternarFavorito('PRODUTO', produto.id); setFavorito(r.favorito); }
+    try { const r = await alternarFavorito('PRODUTO', produto.id); setFavorito(r.favorito); if (r.favorito) void tocarSom('cli_favorito'); }
     catch (e) { setErroFavorito(mensagemDeErro(e)); }
   }
 

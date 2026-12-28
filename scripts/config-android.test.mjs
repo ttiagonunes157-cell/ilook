@@ -14,9 +14,17 @@ for (const [pasta, pacote] of [['ilook','com.ilook.app'],['entregador','com.iloo
     process.env = { EAS_BUILD:'true', EAS_BUILD_PLATFORM:'android', EAS_BUILD_PROFILE:'teste-fechado',
       EXPO_PUBLIC_API_URL:staging };
     assert.equal(perfis.preview.env.EXPO_PUBLIC_API_URL,staging);
+    assert.equal(perfis.preview.env.EXPO_PUBLIC_STUDIO_SONS,'1');
     assert.equal(perfis['teste-fechado'].extends,'preview');
+    assert.equal(perfis['teste-fechado'].env.EXPO_PUBLIC_STUDIO_SONS,'0');
+    assert.equal(perfis.production.env.EXPO_PUBLIC_STUDIO_SONS,'0');
     assert.equal(perfis['teste-fechado'].android.buildType,'app-bundle');
     assert.throws(() => gerar({config}),/GOOGLE_MAPS_ANDROID_API_KEY/);
+    process.env.EAS_BUILD_PROFILE='preview';
+    process.env.EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS='1';
+    assert.equal(gerar({config}).extra.mapsNativosConfigurados.android,false);
+    process.env.EAS_BUILD_PROFILE='teste-fechado';
+    process.env.EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS='0';
     process.env.GOOGLE_MAPS_ANDROID_API_KEY='exemplo';
     process.env.GOOGLE_SERVICES_JSON='/tmp/cliente-android.json';
     const resultado = gerar({config});

@@ -54,7 +54,8 @@
             "./assets/sons/loja_lembrete_aceite.wav",
             "./assets/sons/cli_pedido_confirmado.wav",
             "./assets/sons/cli_entregador_chegando.wav",
-            "./assets/sons/ent_nova_corrida.wav"
+            "./assets/sons/ent_nova_corrida.wav",
+            "./assets/sons/ent_ganhos_carteira.wav"
           ]
         }
       ]

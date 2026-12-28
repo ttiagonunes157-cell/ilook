@@ -99,7 +99,7 @@ export default function ProdutosDaLoja() {
     setOcupadoId(p.id);
     try {
       const res = await registrarVendaBalcao(p.id, { variacao, quantidade: 1 });
-      void tocarSom(res.saldoRestante <= 2 ? 'loja_estoque_baixo' : 'loja_venda_concluida');
+      void tocarSom(res.saldoRestante <= 2 ? 'loja_estoque_baixo' : 'loja_baixa_balcao');
       const resto = res.saldoRestante === 1 ? 'resta 1 un.' : `restam ${res.saldoRestante} un.`;
       setAvisoInline({
         produtoId: p.id,

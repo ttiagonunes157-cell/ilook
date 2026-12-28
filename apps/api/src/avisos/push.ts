@@ -92,6 +92,15 @@ export async function removerAparelho(banco: Banco, usuarioId: string, token: st
   await banco.query('delete from aparelhos_push where token = $1 and usuario_id = $2', [token, usuarioId]);
 }
 
+function canalParaTipo(tipo: string): string {
+  if (tipo === 'NOVO_PEDIDO') return 'pedidos';
+  if (tipo === 'SLA_LOJA_AVISO') return 'lembrete_loja';
+  if (tipo === 'ENTREGADOR_NOVA_OFERTA' || tipo === 'ENTREGADOR_OFERTA_ATUALIZANDO') return 'corridas';
+  if (tipo === 'PEDIDO_ENTREGADOR_NO_DESTINO') return 'entregador_chegando';
+  if (tipo.startsWith('SAQUE_') || tipo === 'ENTREGADOR_PEDIDO_ENTREGUE') return 'ganhos';
+  return 'compras';
+}
+
 /**
  * Avisa todos os aparelhos de um usuário. Aparelho que desinstalou o app (DeviceNotRegistered) é removido.
  * Nunca derruba o fluxo do pedido: erros só vão para o registro (log).
@@ -105,15 +114,17 @@ export async function avisarUsuario(
   chave = `evento:${randomUUID()}`,
 ) {
   try {
+    const tipo = String(aviso.dados.tipo ?? 'ATUALIZACAO').slice(0, 80);
     const [salva] = await banco.query<{ id: string }>(
       `insert into notificacoes_app (usuario_id,chave,tipo,titulo,corpo,dados)
        values ($1,$2,$3,$4,$5,$6) on conflict (usuario_id,chave) do nothing returning id`,
-      [usuarioId,chave,String(aviso.dados.tipo ?? 'ATUALIZACAO').slice(0,80),aviso.titulo.slice(0,160),aviso.texto.slice(0,500),JSON.stringify(aviso.dados)],
+      [usuarioId,chave,tipo,aviso.titulo.slice(0,160),aviso.texto.slice(0,500),JSON.stringify(aviso.dados)],
     );
     // O mesmo evento de negócio pode ser provocado por webhook repetido, polling ou retry.
     if (!salva) return;
     const aparelhos = await banco.query<{ token: string }>('select token from aparelhos_push where usuario_id = $1', [usuarioId]);
     if (!aparelhos.length) return;
+    const channelId = canalParaTipo(tipo);
     const resultados = await enviador.enviar(
       aparelhos.map((a) => ({
         to: a.token,
@@ -122,7 +133,7 @@ export async function avisarUsuario(
         data: { ...aviso.dados, notificacaoId: salva.id },
         sound: 'default',
         priority: 'high',
-        channelId: 'pedidos',
+        channelId,
       })),
     );
     const removidos = resultados.filter((r) => r.erro === 'DeviceNotRegistered').map((r) => r.token);

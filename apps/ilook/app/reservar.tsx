@@ -10,6 +10,7 @@ import { useSessao } from '../src/estado/sessao';
 import { useRecursos } from '../src/recursos';
 import { usarDados } from '../src/usarDados';
 import { Destaque, Escolha, dia, hora, s, sucesso, type Agenda } from '../src/reservas/ui';
+import { tocarSom } from '../src/sons';
 
 export default function Reservar() {
   const { usuario, carregando } = useSessao();
@@ -49,6 +50,7 @@ function Selecao({produtoId,variacao,reservaId,versao,anterior}:{produtoId:strin
         ? await chamar<{id:string}>('POST','/reservas/'+encodeURIComponent(reservaId)+'/acao',{acao:'REAGENDAR',versao:Number(versao),inicio})
         : await chamar<{id:string}>('POST','/reservas',{produtoId,...opcao,inicio,chave:pedido.current.chave});
       sucesso();
+      void tocarSom('cli_reserva_confirmada');
       router.replace({ pathname:'/reservas',params:{reservaId:r.id} });
     } catch (e) { avisar(mensagemDeErro(e)); }
     finally { enviando(false); }
