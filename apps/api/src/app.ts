@@ -34,6 +34,12 @@ import * as saques from './servicos/saques';
 import * as operacoesCidade from './servicos/operacao-cidades';
 import * as operacaoPiloto from './servicos/operacao-piloto';
 import * as operacaoAvancada from './servicos/operacao-avancada';
+import * as tesouraria from './servicos/tesouraria-v7';
+import {
+  AdaptadorMercadoPagoPayouts,
+  ProvedorPixSaidaSimulado,
+  type ProvedorPixSaida,
+} from './pagamentos/provedor-pix-saida';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -46,6 +52,8 @@ export type Dependencias = {
   banco: Banco;
   mp: ClienteMercadoPago;
   payouts?: pedidos.Contexto['payouts'];
+  provedorPix?: ProvedorPixSaida | null;
+  simuladorPix?: ProvedorPixSaidaSimulado;
   push: EnviadorPush;
   config: Config;
   mapas?: ServicoMapas;
@@ -82,7 +90,7 @@ function achatarQuery(query: unknown) {
   }
 }
 
-export async function construirApp({ banco, mp, payouts, push, config, mapas, googleTeste, logger = false }: Dependencias): Promise<FastifyInstance> {
+export async function construirApp({ banco, mp, payouts, provedorPix, simuladorPix, push, config, mapas, googleTeste, logger = false }: Dependencias): Promise<FastifyInstance> {
   const ambienteSeguro = config.ambiente === 'production' || config.ambiente === 'staging';
   if (ambienteSeguro && mp.ficticio) throw new Error('Mercado Pago fictício não pode ser usado em homologação/produção.');
   if (!cofrePronto()) throw new Error('Configure o cofre de dados (prepararCofre) antes de subir a API.');
@@ -112,6 +120,17 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
     lerJsonSeguro(req, bruto, concluir);
   });
   const ctx: pedidos.Contexto = { banco, mp, payouts, push, config, log: app.log, mapas: mapas ?? criarServicoMapas(config.googleMapsChave) };
+  const provedorPixEfetivo: ProvedorPixSaida | null =
+    provedorPix ??
+    (payouts ? new AdaptadorMercadoPagoPayouts(payouts, config.ambiente === 'production' ? 'PRODUCAO' : 'SANDBOX') : null);
+  const simuladorEfetivo = simuladorPix ?? new ProvedorPixSaidaSimulado();
+  const ctxTesouraria: tesouraria.ContextoTesouraria = {
+    banco,
+    config,
+    provedorPix: provedorPixEfetivo,
+    simulador: simuladorEfetivo,
+    log: app.log,
+  };
 
   await app.register(cors, {
     origin: ambienteSeguro ? config.origensPermitidas : true,
@@ -479,12 +498,19 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
     entregadores.finalizarCorrida(ctx, logado(req).id, req.params.pedidoId, req.body?.codigo),
   );
   app.get('/entregador/ganhos', async (req) => entregadores.meusGanhos(banco, logado(req).id));
-  app.get('/entregador/carteira', async (req) => ({
-    ...await saques.carteira(banco, logado(req).id),
-    saquesHabilitados: config.saquesPixHabilitados && !!payouts,
+  app.get<{ Querystring: { de?: string; ate?: string } }>('/entregador/carteira', async (req) => ({
+    ...await saques.carteira(banco, logado(req).id, req.query),
+    saquesHabilitados: config.saquesPixHabilitados && !!provedorPixEfetivo,
+    simulacaoDisponivel: config.rotasDev,
   }));
+  app.put<{ Body: { chavePix?: unknown } }>('/entregador/chave-pix', async (req) =>
+    saques.atualizarChavePixEntregador(banco, logado(req).id, req.body?.chavePix),
+  );
   app.post<{ Body: { valorCentavos?: unknown } }>('/entregador/saques', async (req, reply) =>
     reply.code(201).send(await saques.solicitar(ctx, logado(req).id, req.body?.valorCentavos)),
+  );
+  app.post<{ Body: { valorCentavos?: unknown; sacarTudo?: unknown; idempotencia?: unknown } }>('/entregador/saques/simular', async (req, reply) =>
+    reply.code(201).send(await tesouraria.solicitarSaqueEntregadorSimulado(ctxTesouraria, logado(req).id, req.body ?? {})),
   );
 
   // ---------------------------------------------------------------- Lojista (só a própria loja)
@@ -498,6 +524,12 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
   app.patch('/minha-loja', async (req) => comMapas(await lojas.atualizarMinhaLoja(banco, logado(req).id, req.body)));
   app.put<{ Body: { chavePix?: unknown } }>('/minha-loja/recebimento/pix', async (req) =>
     lojas.atualizarChavePix(banco, logado(req).id, req.body?.chavePix),
+  );
+  app.get<{ Querystring: { de?: string; ate?: string } }>('/minha-loja/financeiro-v7', async (req) =>
+    tesouraria.painelFinanceiroLojaV7(banco, config, logado(req).id, req.query),
+  );
+  app.post<{ Body: { valorCentavos?: unknown; sacarTudo?: unknown; idempotencia?: unknown; simulado?: unknown } }>('/minha-loja/saques', async (req, reply) =>
+    reply.code(201).send(await tesouraria.solicitarSaqueLoja(ctxTesouraria, logado(req).id, req.body ?? {})),
   );
   app.get('/minha-loja/assinatura', async (req) => assinaturas.estadoAssinatura(banco, logado(req).id));
   app.post('/minha-loja/assinatura', async (req, reply) => {
@@ -751,6 +783,56 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
     admin(req);
     return operacaoPiloto.painelFundador(banco, req.query);
   });
+  // Missão V7: Tesouraria exclusiva do Fundador Financeiro (mensalidades, comissões e saque conjunto via Pix)
+  app.get<{ Querystring: tesouraria.FiltrosReceitasFundador }>('/admin/fundador/receitas', async (req) => {
+    const u = logado(req);
+    await tesouraria.exigirFundadorFinanceiro(banco, u.id);
+    return tesouraria.resumoReceitasFundador(banco, config, req.query);
+  });
+  app.get<{ Querystring: tesouraria.FiltrosReceitasFundador }>('/admin/fundador/receitas/extrato.csv', async (req, reply) => {
+    const u = logado(req);
+    await tesouraria.exigirFundadorFinanceiro(banco, u.id);
+    const resumo = await tesouraria.resumoReceitasFundador(banco, config, req.query);
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="extrato-receitas-ilook.csv"')
+      .send(tesouraria.exportarExtratoCsv(resumo.extrato));
+  });
+  app.put<{ Body: any }>('/admin/fundador/conta-destino', async (req) =>
+    tesouraria.salvarContaDestinoIlook(banco, logado(req).id, req.body ?? {}),
+  );
+  app.post('/admin/fundador/conta-destino/verificar', async (req) =>
+    tesouraria.verificarContaDestinoIlook(banco, logado(req).id),
+  );
+  app.post<{ Body: any }>('/admin/fundador/conciliacao-origem', async (req) =>
+    tesouraria.registrarConciliacaoOrigem(banco, logado(req).id, (req.body ?? {}) as any),
+  );
+  app.post<{ Body: any }>('/admin/fundador/saques/previa', async (req) =>
+    tesouraria.preVisualizarSaqueFundador(ctxTesouraria, logado(req).id, (req.body ?? {}) as any),
+  );
+  app.post<{ Body: any }>('/admin/fundador/saques/confirmar', async (req, reply) =>
+    reply.code(201).send(await tesouraria.confirmarSaqueFundador(ctxTesouraria, logado(req).id, (req.body ?? {}) as any)),
+  );
+  app.post<{ Params: { id: string } }>('/admin/fundador/saques/:id/conciliar', async (req) => {
+    const u = logado(req);
+    await tesouraria.exigirFundadorFinanceiro(banco, u.id);
+    return tesouraria.conciliarSaqueFundador(ctxTesouraria, req.params.id, u.id);
+  });
+  app.post<{ Body: any }>('/admin/fundador/baixa-manual', async (req, reply) =>
+    reply.code(201).send(await tesouraria.registrarBaixaManualExterna(banco, logado(req).id, (req.body ?? {}) as any)),
+  );
+  app.post<{ Body: any }>('/admin/fundador/mensalidades/registrar', async (req, reply) => {
+    await tesouraria.exigirFundadorFinanceiro(banco, logado(req).id);
+    return reply.code(201).send(await tesouraria.registrarFaturaMensalidade(banco, (req.body ?? {}) as any));
+  });
+  app.post<{ Params: { faturaId: string }; Body: any }>('/admin/fundador/mensalidades/:faturaId/estornar', async (req) => {
+    await tesouraria.exigirFundadorFinanceiro(banco, logado(req).id);
+    return tesouraria.estornarOuContestarMensalidade(banco, { ...((req.body ?? {}) as any), mpFaturaId: req.params.faturaId });
+  });
+  app.post<{ Params: { pedidoId: string }; Body: any }>('/admin/fundador/comissoes/:pedidoId/liberar', async (req) => {
+    await tesouraria.exigirFundadorFinanceiro(banco, logado(req).id);
+    return tesouraria.registrarOuLiberarComissaoPedido(banco, { ...((req.body ?? {}) as any), pedidoId: req.params.pedidoId });
+  });
   app.post('/admin/despesas', async (req, reply) => {
     const u = admin(req);
     return reply.code(201).send(await operacaoPiloto.registrarDespesaOperacional(banco, u.id, req.body));
@@ -857,6 +939,16 @@ export async function construirApp({ banco, mp, payouts, push, config, mapas, go
   app.post('/webhooks/mercadopago/payouts', async (req, reply) => {
     limitar(avisosPayoutsPorIp, req.ip);
     const corpo = (req.body ?? {}) as { id?: unknown; payout?: { id?: unknown } };
+    if (typeof corpo.payout?.id === 'string' && typeof corpo.id === 'string') {
+      const [sf] = await banco.query<{ id: string }>(
+        'select id from saques_fundador where provedor_lote_id=$1 and provedor_transacao_id=$2',
+        [corpo.payout.id, corpo.id],
+      );
+      if (sf) {
+        await tesouraria.conciliarSaqueFundador(ctxTesouraria, sf.id);
+        return reply.code(200).send({ resultado: 'processada_fundador' });
+      }
+    }
     const resultadoSaque = await saques.processarNotificacao(ctx, corpo.payout?.id, corpo.id);
     if (resultadoSaque !== 'ignorada') return reply.code(200).send({ resultado: resultadoSaque });
     const resultado = await repasses.processarNotificacaoPayout(ctx, corpo.payout?.id, corpo.id);

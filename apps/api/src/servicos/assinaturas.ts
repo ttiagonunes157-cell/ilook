@@ -224,12 +224,30 @@ export async function processarEventoFatura(ctx: ContextoAssinatura, id: string)
     const paga = fatura.pagamentoStatus === 'approved' && fatura.valorCentavos === local.valor_centavos && fatura.moeda === 'BRL';
     const falhou = fatura.pagamentoStatus === 'rejected' ||
       (fatura.pagamentoStatus == null && (fatura.resumido === 'rejected' || fatura.status === 'rejected'));
+    const competencia = new Date().toISOString().slice(0, 7);
+    const brutoFatura = fatura.valorCentavos ?? local.valor_centavos;
+    const situacaoLiq = paga ? 'APROVADA_A_LIBERAR' : falhou ? 'BLOQUEADA' : 'PENDENTE';
     await tx.query(
-      `insert into faturas_assinatura (mp_fatura_id, mp_assinatura_id, mp_pagamento_id, status, resumido)
-       values ($1, $2, $3, $4, $5)
-       on conflict (mp_fatura_id) do update set mp_pagamento_id = excluded.mp_pagamento_id, status = excluded.status,
-         resumido = excluded.resumido, atualizado_em = now()`,
-      [fatura.id, fatura.assinaturaId, fatura.pagamentoId, fatura.pagamentoStatus ?? fatura.status, fatura.resumido],
+      `insert into faturas_assinatura
+         (mp_fatura_id, mp_assinatura_id, mp_pagamento_id, status, resumido, loja_id, plano, competencia,
+          moeda, bruto_centavos, liquido_centavos, situacao_liquidacao, cobrada_em)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, now())
+       on conflict (mp_fatura_id) do update set
+         mp_pagamento_id = coalesce(excluded.mp_pagamento_id, faturas_assinatura.mp_pagamento_id),
+         status = excluded.status,
+         resumido = excluded.resumido,
+         loja_id = coalesce(faturas_assinatura.loja_id, excluded.loja_id),
+         plano = coalesce(faturas_assinatura.plano, excluded.plano),
+         competencia = coalesce(faturas_assinatura.competencia, excluded.competencia),
+         bruto_centavos = coalesce(faturas_assinatura.bruto_centavos, excluded.bruto_centavos),
+         liquido_centavos = coalesce(faturas_assinatura.liquido_centavos, excluded.liquido_centavos),
+         situacao_liquidacao = case
+           when faturas_assinatura.situacao_liquidacao in ('LIBERADA','ESTORNADA_PARCIAL','ESTORNADA_TOTAL','CONTESTADA','DIVERGENCIA') then faturas_assinatura.situacao_liquidacao
+           else excluded.situacao_liquidacao
+         end,
+         atualizado_em = now()`,
+      [fatura.id, fatura.assinaturaId, fatura.pagamentoId, fatura.pagamentoStatus ?? fatura.status, fatura.resumido,
+        local.loja_id, local.plano, competencia, fatura.moeda ?? 'BRL', brutoFatura, situacaoLiq],
     );
     if (!registro.atual) {
       ctx.log?.warn({ fatura:id }, 'cobrança de assinatura antiga ou cancelada; loja não alterada');

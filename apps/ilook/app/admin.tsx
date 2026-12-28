@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatarReais, mascararDocumento, ROTULO_VEICULO } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
 import { vidro } from '../src/componentes/Vidro';
-import { assumirAlertaEmergencia, buscarMunicipios, centralEmergenciaAdmin, contestacoesAbertas, decidirLoja, lojasEmAnalise, lojasPixPendente, marcarRepassePago, mensagemDeErro, painelFundadorAdmin, repassesAPagar, resolverAlertaEmergencia, validarPixLoja, decidirEntregador, entregadoresEmAnalise, resumoAdmin, documentoEntregadorAdmin, decidirDocumentoEntregador, saquesEntregadoresAdmin, entregasParaRevisaoAdmin, confirmarEntregaRevisadaAdmin, operacoesCidadesAdmin, salvarOperacaoCidadeAdmin } from '../src/api';
+import { assumirAlertaEmergencia, buscarMunicipios, centralEmergenciaAdmin, confirmarSaqueFundadorAdmin, contestacoesAbertas, decidirLoja, lojasEmAnalise, lojasPixPendente, marcarRepassePago, mensagemDeErro, painelFundadorAdmin, previaSaqueFundadorAdmin, receitasFundadorAdmin, repassesAPagar, resolverAlertaEmergencia, validarPixLoja, decidirEntregador, entregadoresEmAnalise, resumoAdmin, documentoEntregadorAdmin, decidirDocumentoEntregador, saquesEntregadoresAdmin, entregasParaRevisaoAdmin, confirmarEntregaRevisadaAdmin, operacoesCidadesAdmin, salvarOperacaoCidadeAdmin } from '../src/api';
 import type { ContestacaoAdmin, MinhaLoja, RepasseAdmin, EntregadorAdmin, EntregaRevisaoAdmin, OperacaoCidadeAdmin, Municipio } from '../src/api/tipos';
 import { Botao } from '../src/componentes/Botao';
 import { Campo } from '../src/componentes/Campo';
@@ -107,6 +107,8 @@ export default function Admin() {
           </View>
         </>
       )}
+
+      <ReceitasIlookMobile />
 
       <Pressable
         accessibilityRole="button"
@@ -454,6 +456,132 @@ function Repasse({ repasse: r, aoPagar }: { repasse: RepasseAdmin; aoPagar: () =
         }}
       />
       {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+    </View>
+  );
+}
+
+const SELO_SIM_V7 = 'SIMULAÇÃO — SEM VALOR BANCÁRIO';
+const lerCentavosMob = (v: string) => Number(v.replace(/\D/g, '') || 0);
+const mascararValorMob = (v: string) => {
+  const d = v.replace(/\D/g, '').slice(0, 10);
+  if (!d) return '';
+  const c = Number(d);
+  return `${Math.floor(c / 100)},${String(c % 100).padStart(2, '0')}`;
+};
+
+function ReceitasIlookMobile() {
+  const { dados, erro, recarregar } = usarDados(() => receitasFundadorAdmin(), [], 25_000);
+  const [aberto, setAberto] = useState(false);
+  const [modalidade, setModalidade] = useState<'MENSALIDADE' | 'COMISSAO' | 'CONJUNTO'>('MENSALIDADE');
+  const [valMens, setValMens] = useState('');
+  const [valCom, setValCom] = useState('');
+  const [previa, setPrevia] = useState<any>(null);
+  const [senha, setSenha] = useState('');
+  const [msg, setMsg] = useState('');
+  const [errAcao, setErrAcao] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+
+  if (!dados) {
+    if (!erro) return null;
+    return null; // Admin comum sem permissão fundador_financeiro não exibe tesouraria
+  }
+  const usarSim = !dados.saquesReaisHabilitados && !!dados.simulacaoDisponivel;
+
+  async function revisar(sacarTudo: boolean) {
+    setErrAcao('');
+    setMsg('');
+    setPrevia(null);
+    setOcupado(true);
+    try {
+      const p = await previaSaqueFundadorAdmin({
+        modalidade,
+        sacarTudo,
+        simulado: usarSim,
+        valorMensalidadesCentavos: !sacarTudo && modalidade !== 'COMISSAO' ? lerCentavosMob(valMens) : undefined,
+        valorComissoesCentavos: !sacarTudo && modalidade !== 'MENSALIDADE' ? lerCentavosMob(valCom) : undefined,
+      });
+      setPrevia(p);
+    } catch (e) {
+      setErrAcao(mensagemDeErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function confirmar() {
+    if (!previa) return;
+    setErrAcao('');
+    setMsg('');
+    setOcupado(true);
+    try {
+      const r = await confirmarSaqueFundadorAdmin({
+        confirmacaoId: previa.confirmacaoId,
+        senha,
+        simulado: Boolean(previa.simulado),
+      });
+      setPrevia(null);
+      setSenha('');
+      setValMens('');
+      setValCom('');
+      setMsg(r.simulado ? `Saque simulado ${formatarReais(r.valorSolicitadoCentavos)} (${SELO_SIM_V7}).` : `Saque Pix ${formatarReais(r.valorSolicitadoCentavos)} registrado.`);
+      recarregar();
+    } catch (e) {
+      setErrAcao(mensagemDeErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <View style={estilos.cartao}>
+      <Pressable onPress={() => setAberto((v) => !v)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flex: 1 }}>
+          <Text style={estilos.seloFundador}>FINANCEIRO · RECEITAS DO ILOOK</Text>
+          <Text style={estilos.titulo}>Disponível para sacar agora: {formatarReais(dados.disponivelParaSacarAgoraCentavos)}</Text>
+          <Text style={estilos.suave}>
+            Mensalidades {formatarReais(dados.cartoes.mensalidades.disponivelCentavos)} · Comissões {formatarReais(dados.cartoes.comissoes.disponivelCentavos)} · Terceiros protegidos {formatarReais(dados.obrigacoesTerceirosProtegidasCentavos)}
+          </Text>
+        </View>
+        <Ionicons name={aberto ? 'chevron-up' : 'chevron-down'} size={20} color={cores.azul} />
+      </Pressable>
+
+      {aberto && (
+        <View style={{ gap: 10, marginTop: 8 }}>
+          {usarSim && <Text style={{ color: '#7a5200', backgroundColor: cores.alertaClaro, padding: 8, borderRadius: raio.md, fontSize: 12, fontWeight: '700' }}>Saques reais desligados · {SELO_SIM_V7}</Text>}
+          <View style={estilos.linha}>
+            {([['MENSALIDADE', 'Sacar mensalidades'], ['COMISSAO', 'Sacar comissões'], ['CONJUNTO', 'Sacar as duas']] as const).map(([m, rot]) => (
+              <Pressable key={m} onPress={() => { setModalidade(m); setPrevia(null); }} style={[estilos.tag, modalidade === m && estilos.tagAtiva]}>
+                <Text style={modalidade === m ? estilos.tagTextoAtivo : estilos.tagTexto}>{rot}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {modalidade !== 'COMISSAO' && (
+            <Campo rotulo="Mensalidades (R$)" valor={valMens} aoMudar={(v) => setValMens(mascararValorMob(v))} teclado="decimal-pad" placeholder="0,00" />
+          )}
+          {modalidade !== 'MENSALIDADE' && (
+            <Campo rotulo="Comissões (R$)" valor={valCom} aoMudar={(v) => setValCom(mascararValorMob(v))} teclado="decimal-pad" placeholder="0,00" />
+          )}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}><Botao titulo="Revisar valor" carregando={ocupado} aoTocar={() => void revisar(false)} /></View>
+            <View style={{ flex: 1 }}><Botao titulo="Sacar tudo" variante="secundario" carregando={ocupado} aoTocar={() => void revisar(true)} /></View>
+          </View>
+          {previa && (
+            <View style={[estilos.cartao, { borderColor: cores.azulEletrico }]}>
+              <Text style={estilos.titulo}>Confirmação reforçada</Text>
+              <Text style={estilos.suave}>
+                Total: {formatarReais(previa.valorSolicitadoCentavos)} · Tarifa: {formatarReais(previa.tarifaTransferenciaCentavos)} · Destino: {previa.destino.chaveMascarada}
+              </Text>
+              <Text style={estilos.suave}>
+                Restante: mensalidades {formatarReais(previa.saldoRestanteMensalidadesCentavos)} · comissões {formatarReais(previa.saldoRestanteComissoesCentavos)}
+              </Text>
+              <Campo rotulo="Senha do fundador" valor={senha} aoMudar={setSenha} senha />
+              <Botao titulo={previa.simulado ? 'Confirmar saque simulado' : 'Confirmar Pix'} carregando={ocupado} desativado={senha.length < 6} aoTocar={() => void confirmar()} />
+            </View>
+          )}
+          {!!msg && <Text style={{ color: cores.sucesso, fontWeight: '700' }}>{msg}</Text>}
+          {!!errAcao && <Text style={estilos.erro}>{errAcao}</Text>}
+        </View>
+      )}
     </View>
   );
 }

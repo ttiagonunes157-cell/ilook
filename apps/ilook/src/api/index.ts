@@ -300,15 +300,78 @@ export const enviarDocumentoEntregador = (tipo: string, mime: 'image/jpeg'|'imag
 export const documentoEntregadorAdmin = (id:string,tipo:string) => chamar<{tipo:string;mime:string;imagemBase64:string;situacao:string;motivo:string|null}>('GET',`/admin/entregadores/${id}/documentos?tipo=${encodeURIComponent(tipo)}`);
 export const decidirDocumentoEntregador = (id:string,tipo:string,decisao:'APROVADO'|'CORRECAO',motivo?:string) =>
   chamar('PATCH',`/admin/entregadores/${id}/documentos/${encodeURIComponent(tipo)}`,{decisao,motivo});
-export const carteiraEntregador = () => chamar<{
-  saquesHabilitados?: boolean;
-  disponivelCentavos:number; ganhosAcumuladosCentavos:number; pendenteCentavos:number; sacadoCentavos:number;
-  chavePixCadastrada:boolean; chavePixValidada:boolean;
-  lancamentos:{tipo:string;valorCentavos:number;observacao:string|null;pedidoNumero:number|null;saqueStatus:string|null;em:string}[];
-  saques:{id:string;valorCentavos:number;status:string;erro:string|null;criadoEm:string;pagoEm:string|null}[];
-}>('GET','/entregador/carteira');
-export const solicitarSaqueEntregador = (valorCentavos:number) => chamar('POST','/entregador/saques',{valorCentavos});
-export const saquesEntregadoresAdmin = () => chamar<SaqueEntregadorAdmin[]>('GET','/admin/saques-entregadores');
+export const carteiraEntregador = (filtros?: { de?: string; ate?: string }) => {
+  const q = new URLSearchParams();
+  if (filtros?.de) q.set('de', filtros.de);
+  if (filtros?.ate) q.set('ate', filtros.ate);
+  const qs = q.toString() ? `?${q.toString()}` : '';
+  return chamar<{
+    saquesHabilitados?: boolean;
+    simulacaoDisponivel?: boolean;
+    disponivelCentavos: number;
+    ganhosAcumuladosCentavos: number;
+    pendenteCentavos: number;
+    sacadoCentavos: number;
+    chavePixCadastrada: boolean;
+    chavePixValidada: boolean;
+    chavePixMascarada?: string | null;
+    lancamentos: { tipo: string; valorCentavos: number; observacao: string | null; pedidoNumero: number | null; saqueStatus: string | null; em: string }[];
+    saques: {
+      id: string;
+      valorCentavos: number;
+      status: string;
+      provedor?: string;
+      comprovante?: string | null;
+      endToEndId?: string | null;
+      simulado?: boolean;
+      seloSimulacao?: string | null;
+      erro: string | null;
+      criadoEm: string;
+      pagoEm: string | null;
+    }[];
+  }>('GET', `/entregador/carteira${qs}`);
+};
+export const atualizarChavePixEntregador = (chavePix: string) =>
+  chamar<{ chaveMascarada: string; validada: boolean }>('PUT', '/entregador/chave-pix', { chavePix });
+export const solicitarSaqueEntregador = (valorCentavos: number) => chamar('POST', '/entregador/saques', { valorCentavos });
+export const simularSaqueEntregador = (corpo: { valorCentavos?: number; sacarTudo?: boolean; idempotencia?: string }) =>
+  chamar<{ id: string; valorCentavos: number; status: string; simulado: boolean; seloSimulacao: string; comprovante: string | null }>(
+    'POST',
+    '/entregador/saques/simular',
+    corpo,
+  );
+export const saquesEntregadoresAdmin = () => chamar<SaqueEntregadorAdmin[]>('GET', '/admin/saques-entregadores');
+
+// Missão V7: Financeiro do Lojista e Tesouraria do Fundador
+export const financeiroLojaV7 = (filtros?: { de?: string; ate?: string }) => {
+  const q = new URLSearchParams();
+  if (filtros?.de) q.set('de', filtros.de);
+  if (filtros?.ate) q.set('ate', filtros.ate);
+  const qs = q.toString() ? `?${q.toString()}` : '';
+  return chamar<any>('GET', `/minha-loja/financeiro-v7${qs}`);
+};
+export const atualizarChavePixLoja = (chavePix: string) => chamar<any>('PUT', '/minha-loja/recebimento/pix', { chavePix });
+export const solicitarSaqueLoja = (corpo: { valorCentavos?: number; sacarTudo?: boolean; simulado?: boolean; idempotencia?: string }) =>
+  chamar<any>('POST', '/minha-loja/saques', corpo);
+export const receitasFundadorAdmin = (filtros?: Record<string, string>) => {
+  const q = new URLSearchParams(Object.entries(filtros ?? {}).filter(([, v]) => !!v));
+  const qs = q.toString() ? `?${q.toString()}` : '';
+  return chamar<any>('GET', `/admin/fundador/receitas${qs}`);
+};
+export const previaSaqueFundadorAdmin = (corpo: {
+  modalidade: 'MENSALIDADE' | 'COMISSAO' | 'CONJUNTO';
+  valorMensalidadesCentavos?: number;
+  valorComissoesCentavos?: number;
+  sacarTudo?: boolean;
+  simulado?: boolean;
+}) => chamar<any>('POST', '/admin/fundador/saques/previa', corpo);
+export const confirmarSaqueFundadorAdmin = (corpo: {
+  confirmacaoId: string;
+  senha: string;
+  simulado?: boolean;
+  idempotencia?: string;
+}) => chamar<any>('POST', '/admin/fundador/saques/confirmar', corpo);
+export const conciliarSaqueFundadorAdmin = (id: string) => chamar<any>('POST', `/admin/fundador/saques/${id}/conciliar`, {});
 
 // ---------------------------------------------------------------- Só desenvolvimento (servidor com Mercado Pago fictício)
 export const pagarDeTeste = (pedidoId: string) => chamar<unknown>('POST', `/dev/pagar/${pedidoId}`, {});

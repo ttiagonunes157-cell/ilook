@@ -272,14 +272,30 @@ export async function aplicar(ctx: Contexto, tx: Banco, p: Linha, para: StatusPe
         );
       }
     }
+    const baseMercadoria = Math.max(0, p.subtotal_centavos - Number(p.desconto_centavos ?? 0));
+    const comissaoPedido = calcularComissaoCentavos(baseMercadoria, p.comissao_bps);
+    const taxaOnlinePedido = calcularTaxaPagamentoOnlineCentavos(baseMercadoria, p.taxa_pagamento_online_bps ?? 0);
     await tx.query(
       `insert into repasses (pedido_id, loja_id, valor_centavos, comissao_centavos, taxa_pagamento_online_centavos, previsto_para, status, erro)
        values ($1, $2, $3, $4, $5, $6, $7, $8)
        on conflict (pedido_id) do nothing`,
-      [p.id, p.loja_id, d.lojaCentavos, calcularComissaoCentavos(Math.max(0,p.subtotal_centavos-Number(p.desconto_centavos??0)), p.comissao_bps),
-        calcularTaxaPagamentoOnlineCentavos(Math.max(0,p.subtotal_centavos-Number(p.desconto_centavos??0)), p.taxa_pagamento_online_bps ?? 0),
+      [p.id, p.loja_id, d.lojaCentavos, comissaoPedido, taxaOnlinePedido,
         proximaDataDeRepasse(ctx.config.prazoRepasseDias), perdeuContestacao ? 'CANCELADO' : 'A_PAGAR',
         perdeuContestacao ? 'Chargeback decidido contra a loja; repasse não criado.' : null],
+    );
+    // Registra a comissão histórica separada da tarifa online em APROVADO_A_LIBERAR (aguardando liquidação/conciliação).
+    await tx.query(
+      `insert into comissoes_pedido_liquidacao
+         (pedido_id, loja_id, plano, comissao_bruta_centavos, tarifa_online_centavos, situacao, motivo_indisponibilidade, ficticio)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
+       on conflict (pedido_id) do nothing`,
+      [
+        p.id, p.loja_id, p.comissao_bps === 300 ? 'PROFISSIONAL' : 'ESSENCIAL',
+        comissaoPedido, taxaOnlinePedido,
+        perdeuContestacao ? 'CONTESTADA' : 'APROVADO_A_LIBERAR',
+        perdeuContestacao ? 'Chargeback decidido contra a loja.' : 'Aguardando confirmação da liquidação no provedor.',
+        !!p.teste,
+      ],
     );
   }
   if (efeito === 'ESTORNAR' && p.mp_pagamento_id) {
@@ -1141,10 +1157,12 @@ export async function marcarRepassePago(banco: Banco, id: string, comprovante: u
   const [r] = await banco.query(
     `update repasses x set status = 'PAGO', pago_em = now(), comprovante = $2
        where id = $1 and status = 'A_PAGAR' and mp_idempotencia_key is null
-         and mp_payout_id is null and mp_transacao_id is null and ${REPASSE_LIBERADO} returning id`,
+         and mp_payout_id is null and mp_transacao_id is null
+         and not exists (select 1 from saques_loja_repasses slr where slr.repasse_id = x.id and slr.ativo)
+         and ${REPASSE_LIBERADO} returning id`,
     [id, (comprovante as string).trim()],
   );
-  if (!r) throw conflito('Repasse indisponível. Confira entrega, estornos, contestações e pagamentos anteriores.');
+  if (!r) throw conflito('Repasse indisponível. Confira entrega, estornos, contestações, saques da loja e pagamentos anteriores.');
 }
 
 export async function estornosComFalha(banco: Banco) {

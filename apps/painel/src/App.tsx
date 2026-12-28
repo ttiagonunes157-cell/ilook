@@ -10,6 +10,7 @@ import { Pedidos } from './paginas/Pedidos';
 import { Produtos } from './paginas/Produtos';
 import { Importar } from './paginas/Importar';
 import { Admin } from './paginas/Admin';
+import { ReceitasIlook } from './paginas/ReceitasIlook';
 
 const TODAS = {
   pedidos: { titulo: 'Pedidos', componente: Pedidos },
@@ -23,11 +24,11 @@ const PAGINAS: Partial<typeof TODAS> = MODO_DESENVOLVIMENTO
   ? TODAS
   : { pedidos: TODAS.pedidos, produtos: TODAS.produtos, importar: TODAS.importar, financeiro: TODAS.financeiro };
 
-type Rota = keyof typeof TODAS | 'cadastro';
+type Rota = keyof typeof TODAS | 'cadastro' | 'admin' | 'admin-receitas';
 
 function lerRota(): Rota {
   const r = window.location.hash.replace(/^#\/?/, '');
-  return r === 'cadastro' || r in PAGINAS ? (r as Rota) : 'pedidos';
+  return r === 'cadastro' || r === 'admin' || r === 'admin-receitas' || r in PAGINAS ? (r as Rota) : 'pedidos';
 }
 
 export function App() {
@@ -41,7 +42,20 @@ export function App() {
   }, []);
 
   if (painel.logado && painel.admin) {
-    return <div className="estrutura"><nav className="lateral" aria-label="Administração"><div className="marca">{marca.nome}</div><div className="marca-sub">Administração</div><a href="#/admin" aria-current="page">Visão geral</a><div className="espaco"/><button type="button" onClick={painel.sair}>Sair</button></nav><main className="conteudo"><Admin/></main></div>;
+    const abaAdmin = rota === 'admin-receitas' ? 'admin-receitas' : 'admin';
+    return (
+      <div className="estrutura">
+        <nav className="lateral" aria-label="Administração">
+          <div className="marca">{marca.nome}</div>
+          <div className="marca-sub">Administração</div>
+          <a href="#/admin" aria-current={abaAdmin === 'admin' ? 'page' : undefined}>Visão geral</a>
+          <a href="#/admin-receitas" aria-current={abaAdmin === 'admin-receitas' ? 'page' : undefined}>Financeiro · Receitas do iLook</a>
+          <div className="espaco" />
+          <button type="button" onClick={painel.sair}>Sair</button>
+        </nav>
+        <main className="conteudo">{abaAdmin === 'admin-receitas' ? <ReceitasIlook /> : <Admin />}</main>
+      </div>
+    );
   }
 
   if (!painel.logado || !painel.loja) {

@@ -48,3 +48,18 @@ export async function api<T = unknown>(metodo: string, caminho: string, corpo?: 
   if (!r.ok) throw new ErroApi(r.status, (dados as any)?.erro ?? 'Não deu certo. Tente de novo.', (dados as any)?.campos);
   return dados as T;
 }
+
+export async function baixarTextoAutenticado(caminho: string): Promise<string> {
+  const t = lerTokenGuardado();
+  const r = await fetch(`${BASE}${caminho}`, {
+    method: 'GET',
+    headers: t ? { Authorization: `Bearer ${t}` } : undefined,
+  });
+  const texto = await r.text();
+  if (!r.ok) {
+    let msg = 'Não foi possível exportar o extrato.';
+    try { msg = JSON.parse(texto)?.erro ?? msg; } catch {}
+    throw new ErroApi(r.status, msg);
+  }
+  return texto;
+}

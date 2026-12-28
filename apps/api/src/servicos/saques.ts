@@ -3,7 +3,7 @@ import type { Banco, Linha } from '../banco';
 import type { Config } from '../config';
 import { decifrar, cifrar } from '../cofre';
 import { conflito, exigir, naoEncontrado, proibido } from '../erros';
-import { identificarChavePix, validarChavePix, validarTitularidadeChavePix } from '@ilook/shared';
+import { identificarChavePix, mascararChavePix, validarChavePix, validarTitularidadeChavePix } from '@ilook/shared';
 import { conferirPayout, type ClientePayoutsHttp, type TipoChavePixPayout } from '../mercadopago/payouts';
 import { ErroMercadoPago } from '../mercadopago/cliente';
 import { entregadorDoUsuario } from './entregadores';
@@ -34,7 +34,7 @@ const mapTipo: Record<string, TipoChavePixPayout> = {
 };
 
 /** Saldos são calculados no servidor a partir do ledger imutável. */
-export async function carteira(banco: Banco, usuarioId: string) {
+export async function carteira(banco: Banco, usuarioId: string, filtros: { de?: string; ate?: string } = {}) {
   const e = await entregadorDoUsuario(banco, usuarioId);
   if (!e) throw proibido('Esta conta não é de entregador.');
   const [s] = await banco.query(
@@ -43,20 +43,27 @@ export async function carteira(banco: Banco, usuarioId: string) {
      from carteira_entregador_lancamentos where entregador_id=$1`, [e.id],
   );
   const [p] = await banco.query(
-    `select coalesce(sum(valor_centavos) filter (where status in ('SOLICITADO','ENVIANDO','ENVIADO')),0)::int as pendente,
+    `select coalesce(sum(valor_centavos) filter (where status in ('SOLICITADO','ENVIANDO','ENVIADO','EM_CONCILIACAO')),0)::int as pendente,
        coalesce(sum(valor_centavos) filter (where status='PAGO'),0)::int as sacado
      from saques_entregador where entregador_id=$1`, [e.id],
   );
+  const conds = ['l.entregador_id=$1'];
+  const params: any[] = [e.id];
+  if (filtros.de && /^\d{4}-\d{2}-\d{2}$/.test(filtros.de)) { params.push(filtros.de); conds.push(`l.criado_em::date >= $${params.length}::date`); }
+  if (filtros.ate && /^\d{4}-\d{2}-\d{2}$/.test(filtros.ate)) { params.push(filtros.ate); conds.push(`l.criado_em::date <= $${params.length}::date`); }
   const lancamentos = await banco.query(
     `select l.tipo,l.valor_centavos,l.observacao,l.criado_em,p.numero,s.status as saque_status
      from carteira_entregador_lancamentos l left join pedidos p on p.id=l.pedido_id
      left join saques_entregador s on s.id=l.saque_id
-     where l.entregador_id=$1 order by l.criado_em desc limit 100`, [e.id],
+     where ${conds.join(' and ')} order by l.criado_em desc limit 100`, params,
   );
   const saques = await banco.query(
-    `select id,valor_centavos,status,erro,criado_em,pago_em from saques_entregador
+    `select id,valor_centavos,status,erro,comprovante,simulado,provedor,criado_em,pago_em from saques_entregador
      where entregador_id=$1 order by criado_em desc limit 50`, [e.id],
   );
+  const chaveClara = e.chave_pix ? String(decifrar(e.chave_pix)) : null;
+  const tipoChave = chaveClara ? identificarChavePix(chaveClara) : null;
+  const chavePixMascarada = chaveClara && tipoChave ? mascararChavePix(chaveClara, tipoChave) : null;
   return {
     disponivelCentavos: Number(s?.disponivel ?? 0),
     ganhosAcumuladosCentavos: Number(s?.ganhos ?? 0),
@@ -64,6 +71,8 @@ export async function carteira(banco: Banco, usuarioId: string) {
     sacadoCentavos: Number(p?.sacado ?? 0),
     chavePixCadastrada: !!e.chave_pix,
     chavePixValidada: !!e.chave_pix_validada_em,
+    chavePixMascarada,
+    tipoChavePix: tipoChave,
     lancamentos: lancamentos.map((l) => ({
       tipo: l.tipo, valorCentavos: Number(l.valor_centavos), observacao: l.observacao ?? null,
       pedidoNumero: l.numero ?? null, saqueStatus: l.saque_status ?? null,
@@ -71,10 +80,31 @@ export async function carteira(banco: Banco, usuarioId: string) {
     })),
     saques: saques.map((x) => ({
       id: x.id, valorCentavos: Number(x.valor_centavos), status: x.status, erro: x.erro ?? null,
+      comprovante: x.comprovante ?? null, simulado: !!x.simulado, provedor: x.provedor ?? 'MERCADOPAGO_PAYOUTS',
+      seloSimulacao: x.simulado ? 'SIMULAÇÃO — SEM VALOR BANCÁRIO' : null,
       criadoEm: x.criado_em instanceof Date ? x.criado_em.toISOString() : x.criado_em,
       pagoEm: x.pago_em instanceof Date ? x.pago_em.toISOString() : x.pago_em,
     })),
   };
+}
+
+/** Gestão da chave Pix do entregador: valida titularidade (CPF) e exige nova verificação após troca. */
+export async function atualizarChavePixEntregador(banco: Banco, usuarioId: string, chaveBruta: unknown) {
+  const e = await entregadorDoUsuario(banco, usuarioId);
+  if (!e) throw proibido('Esta conta não é de entregador.');
+  exigir(typeof chaveBruta === 'string' && chaveBruta.trim().length > 0, 'Informe uma chave Pix.');
+  const valor = (chaveBruta as string).trim();
+  const fmt = validarChavePix(valor);
+  exigir(fmt.ok, !fmt.ok ? fmt.erro : 'Chave Pix inválida.');
+  const [u] = await banco.query<{ cpf: string }>('select cpf from usuarios where id=$1', [usuarioId]);
+  const tit = validarTitularidadeChavePix(valor, String(decifrar(u?.cpf)));
+  exigir(tit.ok, !tit.ok ? tit.erro : 'A chave Pix precisa ser da mesma titularidade (CPF) do entregador.');
+  const tipo = identificarChavePix(valor)!;
+  await banco.query(
+    `update entregadores set chave_pix=$2, tipo_chave_pix=$3, chave_pix_validada_em=null where id=$1`,
+    [e.id, cifrar(valor), tipo],
+  );
+  return { chavePixMascarada: mascararChavePix(valor, tipo), tipoChavePix: tipo, chavePixValidada: false };
 }
 
 /** Reserva o saldo de modo atômico antes de enfileirar o pedido de transferência. */

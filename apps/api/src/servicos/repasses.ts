@@ -48,7 +48,9 @@ const FILA_LOJAS: Fila = {
   tabela: 'repasses',
   coluna: 'id',
   juntar: 'join lojas l on l.id = x.loja_id',
-  condicao: `l.situacao='APROVADA' and l.pix_validado_em is not null and l.recebimento->>'tipo' = 'PIX' and ${REPASSE_LIBERADO}`,
+  condicao: `l.situacao='APROVADA' and l.pix_validado_em is not null and l.recebimento->>'tipo' = 'PIX'
+    and not exists (select 1 from saques_loja_repasses slr where slr.repasse_id = x.id and slr.ativo)
+    and ${REPASSE_LIBERADO}`,
   campos: 'l.recebimento',
   chavePix: (x) => decifrarRecebimento<{ chave?: string; tipoChave?: string }>(x.recebimento),
   referencia: (id) => id,

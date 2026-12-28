@@ -51,3 +51,25 @@ export function mascararDinheiro(valor: string): string {
   const reais = centavos.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `${reais},${centavos.slice(-2)}`;
 }
+
+/** Mascara a chave Pix para exibição segura em extratos, telas e auditorias (nunca expõe dados completos). */
+export function mascararChavePix(chave: string, tipo?: string | null): string {
+  const c = (chave ?? '').trim();
+  if (!c) return '••••';
+  if (tipo === 'EMAIL' || c.includes('@')) {
+    const [usr, dom] = c.split('@');
+    if (!dom) return '••••';
+    return `${usr.slice(0, 2)}***@${dom}`;
+  }
+  const d = somenteDigitos(c);
+  if (tipo === 'CPF' || (d.length === 11 && !c.includes('+'))) {
+    return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+  }
+  if (tipo === 'CNPJ' || d.length === 14) {
+    return `${d.slice(0, 2)}.***.***/****-${d.slice(-2)}`;
+  }
+  if (tipo === 'TELEFONE' || c.startsWith('+')) {
+    return `(**) *****-${d.slice(-4)}`;
+  }
+  return c.length > 8 ? `${c.slice(0, 4)}••••${c.slice(-4)}` : '••••';
+}
