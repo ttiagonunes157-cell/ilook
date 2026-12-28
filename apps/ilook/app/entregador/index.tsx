@@ -17,6 +17,7 @@ import { Campo } from '../../src/componentes/Campo';
 import { Confirmacao } from '../../src/componentes/Confirmacao';
 import { useSessao } from '../../src/estado/sessao';
 import { ligarNotificacoes, motivoSemPush, TEXTO_PUSH } from '../../src/avisos';
+import { tocarSom } from '../../src/sons';
 import { iniciarRastreamentoEmSegundoPlano, pararRastreamentoEmSegundoPlano, solicitarPermissaoParaFicarOnline } from '../../src/entregador/localizacao';
 
 const ETAPAS: { status: StatusPedido; titulo: string; botao: string; proximo: StatusPedido | null }[] = [
@@ -67,7 +68,13 @@ export default function ModoEntregador() {
       if (e.situacao !== 'APROVADO') return;
       const { corrida: c } = await api.corridaAtual();
       setCorrida(c);
-      setOfertas(!c && e.disponivel ? await api.ofertasDeCorrida() : []);
+      const novasOfertas = !c && e.disponivel ? await api.ofertasDeCorrida() : [];
+      setOfertas((anteriores) => {
+        if (novasOfertas.length > 0 && (!anteriores || novasOfertas.some((n) => !anteriores.some((a) => a.pedidoId === n.pedidoId)))) {
+          void tocarSom('ent_nova_corrida');
+        }
+        return novasOfertas;
+      });
     } catch (e) {
       setAviso(api.mensagemDeErro(e));
     }
@@ -277,7 +284,7 @@ export default function ModoEntregador() {
                   <Ionicons name="cube-outline" size={16} color={cores.azulEletrico} />
                   <Text style={estilos.nota}>{o.itens} {o.itens === 1 ? 'item' : 'itens'}</Text>
                 </View>
-                <Botao titulo="Aceitar corrida" carregando={ocupado} aoTocar={() => fazer(() => api.aceitarCorrida(o.pedidoId))} />
+                <Botao titulo="Aceitar corrida" carregando={ocupado} aoTocar={() => fazer(async () => { await api.aceitarCorrida(o.pedidoId); void tocarSom('ent_corrida_aceita'); })} />
               </Surgir>
             ))
           )}
@@ -287,6 +294,7 @@ export default function ModoEntregador() {
       {eu.situacao === 'APROVADO' && (
         <Botao titulo="Meus ganhos" variante="secundario" aoTocar={() => router.push('/entregador/ganhos')} />
       )}
+      <Botao titulo="Sons e vibração" variante="secundario" aoTocar={() => router.push('/configuracoes-sons')} />
       {!!erroSaida && <Text accessibilityRole="alert" style={{color:cores.erro}}>{erroSaida}</Text>}
       <Botao titulo="Sair da conta" variante="texto" carregando={saindo} aoTocar={async()=>{
         if(saindo)return;

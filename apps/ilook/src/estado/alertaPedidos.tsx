@@ -4,17 +4,16 @@
  * Fica quieto na própria tela de pedidos. Com o app fechado, quem avisa é a notificação (src/avisos.ts).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppState, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { cores, fonte, raio } from '@ilook/ui';
 import * as api from '../api';
 import { ligarNotificacoes, ouvirNotificacoes, type SituacaoPush } from '../avisos';
+import { tocarSom } from '../sons';
 import { useSessao } from './sessao';
 
-const SOM = require('../../assets/sons/pedido-novo.wav');
 const INTERVALO_MS = 15_000;
 const TELA_PEDIDOS = '/lojista/pedidos';
 
@@ -44,31 +43,12 @@ export function AlertaPedidosProvider({ children }: { children: ReactNode }) {
   const emAbaInferior = ['/', '/buscar', '/feed', '/carrinho', '/favoritos', '/pedidos', '/perfil'].includes(pathname);
   const naTela = useRef(naTelaDePedidos);
   naTela.current = naTelaDePedidos;
-  const tocador = useRef<AudioPlayer | null>(null);
   const [novos, setNovos] = useState(0);
   const [push, setPush] = useState<Alerta['push']>(null);
   const insets = useSafeAreaInsets();
 
-  useEffect(() => {
-    if (!lojaAtiva) return;
-    // Toca mesmo com o iPhone no modo silencioso: é um alarme de trabalho.
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    const p = createAudioPlayer(SOM);
-    p.volume = 1;
-    tocador.current = p;
-    return () => {
-      p.remove();
-      tocador.current = null;
-    };
-  }, [lojaAtiva]);
-
   const testarSom = useCallback(() => {
-    const p = tocador.current;
-    if (p) {
-      p.seekTo(0).catch(() => {});
-      p.play();
-    }
-    Vibration.vibrate([0, 400, 200, 400]);
+    void tocarSom('loja_novo_pedido');
   }, []);
 
   const verificar = useCallback(async () => {

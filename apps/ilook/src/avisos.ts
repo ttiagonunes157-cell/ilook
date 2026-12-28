@@ -46,11 +46,35 @@ export async function ligarNotificacoes(): Promise<{ situacao: SituacaoPush; err
     const N = await notificacoes();
     if (Platform.OS === 'android') {
       await N.setNotificationChannelAsync('pedidos', {
-        name: 'Pedidos novos',
+        name: 'Pedidos novos da loja',
         importance: N.AndroidImportance.MAX,
-        sound: 'default',
+        sound: 'loja_novo_pedido.wav',
         enableVibrate: true,
-        vibrationPattern: [0, 400, 200, 400],
+        vibrationPattern: [0, 260, 120, 260],
+        lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      });
+      await N.setNotificationChannelAsync('corridas', {
+        name: 'Novas corridas (Entregador)',
+        importance: N.AndroidImportance.MAX,
+        sound: 'ent_nova_corrida.wav',
+        enableVibrate: true,
+        vibrationPattern: [0, 320, 110, 320, 110, 220],
+        lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      });
+      await N.setNotificationChannelAsync('compras', {
+        name: 'Atualizações de compras',
+        importance: N.AndroidImportance.HIGH,
+        sound: 'cli_pedido_confirmado.wav',
+        enableVibrate: true,
+        vibrationPattern: [0, 40, 50, 60],
+        lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      });
+      await N.setNotificationChannelAsync('entregador_chegando', {
+        name: 'Entregador chegando',
+        importance: N.AndroidImportance.MAX,
+        sound: 'cli_entregador_chegando.wav',
+        enableVibrate: true,
+        vibrationPattern: [0, 120, 90, 160],
         lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
       });
     }

@@ -42,7 +42,11 @@
       [
         "expo-notifications",
         {
-          "color": "#155EEF"
+          "color": "#155EEF",
+          "sounds": [
+            "./assets/sons/ent_nova_corrida.wav",
+            "./assets/sons/ent_ganhos_carteira.wav"
+          ]
         }
       ]
     ],

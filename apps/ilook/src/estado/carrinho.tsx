@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { Platform, Text, Pressable, View } from 'react-native';
 import { obterProduto } from '../api';
+import { tocarSom } from '../sons';
 import { useSessao } from './sessao';
 import { Carregando } from '../componentes/Carregando';
 import { cores } from '@ilook/ui';
@@ -122,12 +123,14 @@ export function CarrinhoProvider({ children }: { children: ReactNode }) {
           copia[i] = { ...copia[i], quantidade: copia[i].quantidade + item.quantidade };
           return copia;
         });
+        void tocarSom('cli_carrinho');
         return 'OK';
       },
       recomecarCom(item, nome) {
         setLojaId(item.produto.lojaId);
         setLojaNome(nome);
         setItens([item]);
+        void tocarSom('cli_carrinho');
       },
       alterarQuantidade(indice, quantidade) {
         if (quantidade <= 0) {

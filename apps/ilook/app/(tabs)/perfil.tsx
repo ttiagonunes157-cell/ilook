@@ -47,7 +47,8 @@ export default function Perfil() {
     { icone: 'pricetag-outline', nome: 'Cupons e descontos', detalhe: 'Consulte os cupons na página de cada loja', aoTocar: () => router.navigate('/') },
     { icone: 'card-outline', nome: 'Formas de pagamento', detalhe: 'Pix e cartão pelo checkout seguro', aoTocar: () => router.push('/pagamentos') },
   ] as const;
-  const itensAjuda = [
+  const itensConfig = [
+    { icone: 'volume-high-outline', nome: 'Sons e vibração', detalhe: 'Notificações, alertas, microinterações e modo silencioso', aoTocar: () => router.push('/configuracoes-sons') },
     { icone: 'help-circle-outline', nome: 'Ajuda e suporte', detalhe: 'Dúvidas frequentes sobre compras', aoTocar: () => router.push('/suporte') },
     { icone: 'information-circle-outline', nome: 'Sobre o iLook', detalhe: 'Conheça o aplicativo', aoTocar: () => router.push('/sobre') },
     { icone: 'document-text-outline', nome: 'Termos de Uso', detalhe: 'Consulte as regras do aplicativo', aoTocar: () => router.push({ pathname: '/termos', params: { doc: 'TERMOS_USO' } }) },
@@ -94,7 +95,7 @@ export default function Perfil() {
       </Tocavel>}
 
       <Grupo titulo="Minha conta" itens={itensCompra} />
-      <Grupo titulo="Informações e ajuda" itens={itensAjuda} />
+      <Grupo titulo="Configurações e ajuda" itens={itensConfig} />
 
       {usuario.admin && <Botao titulo="Administração" variante="secundario" aoTocar={() => router.push('/admin')} estilo={{ marginTop: 12 }} />}
       {!!usuario.aceitesPendentes?.length && <Botao titulo="Revisar termos pendentes" variante="secundario" aoTocar={() => router.push('/termos')} estilo={{ marginTop: 12 }} />}

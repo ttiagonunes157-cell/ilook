@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatarReais } from '@ilook/shared';
 import { cores, fonte, raio } from '@ilook/ui';
 import { atualizarProduto, mensagemDeErro, meusProdutos, registrarVendaBalcao } from '../../src/api';
+import { tocarSom } from '../../src/sons';
 import type { Produto } from '../../src/api/tipos';
 import { Botao } from '../../src/componentes/Botao';
 import { Carregando, ErroCarregar } from '../../src/componentes/Carregando';
@@ -98,6 +99,7 @@ export default function ProdutosDaLoja() {
     setOcupadoId(p.id);
     try {
       const res = await registrarVendaBalcao(p.id, { variacao, quantidade: 1 });
+      void tocarSom(res.saldoRestante <= 2 ? 'loja_estoque_baixo' : 'loja_venda_concluida');
       const resto = res.saldoRestante === 1 ? 'resta 1 un.' : `restam ${res.saldoRestante} un.`;
       setAvisoInline({
         produtoId: p.id,

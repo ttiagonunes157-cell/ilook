@@ -48,7 +48,14 @@
       [
         "expo-notifications",
         {
-          "color": "#155EEF"
+          "color": "#155EEF",
+          "sounds": [
+            "./assets/sons/loja_novo_pedido.wav",
+            "./assets/sons/loja_lembrete_aceite.wav",
+            "./assets/sons/cli_pedido_confirmado.wav",
+            "./assets/sons/cli_entregador_chegando.wav",
+            "./assets/sons/ent_nova_corrida.wav"
+          ]
         }
       ]
     ],

@@ -4,6 +4,7 @@
 - **Raiz:** `C:\Users\ttiag\Documents\ClaudeWorkspace\ilook`
 - **Branch local e remota:** `missao/v5-operacao-divinopolis-20261227` (commit `ebd81d8` no GitHub; `main` preservada em `d974f9a`)
 - **Pacote V5 saneado:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Projeto-Completo-V5.zip`
+- **Pacote de Identidade Sonora V5:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Identidade-Sonora-V5.zip` (4 propostas de assinatura + 24 eventos em WAV 48 kHz originais e M4A otimizados)
 
 ## Estado comprovado em 27/12/2026
 
