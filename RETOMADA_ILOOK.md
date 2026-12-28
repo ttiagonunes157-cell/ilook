@@ -1,46 +1,40 @@
 # Retomada da Missão iLook
 
-- **Data:** 27/12/2026
+- **Data:** 28/12/2026
 - **Raiz:** `C:\Users\ttiag\Documents\ClaudeWorkspace\ilook`
-- **Branch local e remota:** `missao/v5-operacao-divinopolis-20261227` (commit `ebd81d8` no GitHub; `main` preservada em `d974f9a`)
-- **Pacote V5 saneado:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Projeto-Completo-V5.zip`
-- **Pacote de Identidade Sonora V5:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Identidade-Sonora-V5.zip` (4 propostas de assinatura + 24 eventos em WAV 48 kHz originais e M4A otimizados)
+- **Branch local e remota:** `missao/v5-operacao-divinopolis-20261227` (commits `902ebd0` → `94e647f` → `a08e111` no GitHub; `main` preservada em `d974f9a`)
+- **APKs Android de Homologação (`preview`):** `C:\Users\ttiag\Documents\ClaudeWorkspace\apks-v5-homologacao\`
+  - `iLook-V5-Homologacao.apk` (`com.ilook.app` — EAS Build `a05dbb65-58ac-40f8-89bd-40ac3b84b1a5`)
+  - `iLook-Entregador-V5-Homologacao.apk` (`com.ilook.entregador` — EAS Build `7459a36a-5ca2-4f46-8378-bdf70c18bc3b`)
+  - Cartão com QR Codes: `docs/INSTALAR_APKS_ILOOK_V5.html`
+- **Roteiro de testes nos celulares:** `docs/ROTEIRO_TESTE_CELULAR_V5.md`
+- **Estúdio Sonoro interativo offline:** `docs/ILOOK_SOUND_STUDIO.html` (100% autônomo com áudios embutidos)
+- **Pacote de Identidade Sonora V5:** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Identidade-Sonora-V5.zip` (12 propostas com voz natural Kokoro-82M + 34 eventos em WAV 48 kHz originais e M4A otimizados + `ILOOK_SOUND_STUDIO.html`)
+- **Pacote completo V5 saneado (sem credenciais):** `C:\Users\ttiag\Documents\ClaudeWorkspace\iLook-Projeto-Completo-V5.zip`
 
-## Estado comprovado em 27/12/2026
+## Estado comprovado em 28/12/2026
 
-### 1. Código, testes locais, identidade visual e GitHub ✅
-- **162/162 testes automatizados aprovados (0 falhas, 0 pulos):** baseline V4 (120/120 com FFmpeg), Shared/Painel/Mobile (28/28), Config Android (2/2), V5 operacional (4/4), C17–C21 + 24h Divinópolis (5/5), Sistemas 04/06/09/10 (3/3).
-- **Kit visual de 16 telas aplicado e auditado ao vivo no Chrome (390×844):**
-  - Novos ícones `iL` (`icon.png`, `adaptive-icon.png`, `monochrome-icon.png` com recorte vazado nítido e `splash-icon.png`) gerados em `apps/ilook/assets` e `apps/entregador/assets` com fundo `#011546` sem costura.
-  - Artes oficiais Play Store organizadas em `docs/play-store/` (`iLook-Icone-512.png`, `iLook-Entregador-Icone-512.png`, `iLook-Capa-1024x500.png`).
-  - Telas V5 implementadas e alinhadas ao kit: **Minha loja** (`apps/ilook/app/lojista/index.tsx`), **Estoque com Baixa no Balcão** (`apps/ilook/app/lojista/produtos.tsx`), **Painel do Fundador + Central de Emergência** (`apps/ilook/app/admin.tsx`), **Meus Ganhos** (`apps/ilook/app/entregador/ganhos.tsx`) e **Oferta de Corrida** (`apps/ilook/app/entregador/index.tsx`).
-  - **Auditoria visual ao vivo (0 erros de console, 0 falhas de rede)** encontrou e corrigiu 6 pontos reais: banner flutuante `"1 pedido novo"` que sobrepunha botões (ocultado em `/lojista`, reposicionado sem tab bar e trocado emoji por Ionicons), ordenação natural de tamanhos `P · M · G · GG`, confirmação inline no card da baixa no balcão, mascaramento completo dos valores das movimentações ao ocultar saldo, pluralização e badges em português na Central de Emergência, e formulário de cidade recolhível no Admin.
-- **Todos os 10 sistemas operacionais (seção 19.1)** implementados e testados localmente (`023`, `024` e `025`).
-- **SLA aprovado no código:** 2 min aviso, 5 min meta de aceite, 10 min encaminhamento à central, cancelamento automático **desligado**.
-- **Restauração isolada (`restauracao-local.ts`):** aprovada com todas as **26 migrações (`001`–`025`)**; roteiro manual `pg_dump`/`pg_restore` em `docs/backup-postgres-render.md`.
-- **Carga progressiva local:** 0 erros em 100, 500, 1.000, 2.000 e **5.000 requisições simultâneas** (563 req/s, p95 8,88 s, RSS 360 MiB; medição local PGlite/Fastify).
+### 1. Identidade Sonora Completa (12 Propostas + 34 Eventos + Voz Natural) ✅
+- **12 propostas de assinatura sonora** em Ré Maior 9 (`Dmaj9`), com avaliação individual em `docs/identidade-sonora.md` e comparação ao vivo no `docs/ILOOK_SOUND_STUDIO.html`.
+- **Voz natural sem timbre robótico:** versões faladas (*"Ai-Lúk!"* e *"I-Lúk!"*) produzidas com o modelo neural open-source **Kokoro-82M (Apache-2.0)** (*Heart* e *Bella*) + equalização de estúdio e ducking musical.
+- **Assinatura provisória ativa:** **`04 · Versão B — Premium Minimalista`** (mantida nos APKs enquanto ocorrem os testes nos celulares).
+- **34 eventos sonoros exclusivos** integrados e empacotados nos dois APKs (Cliente 15 · Lojista 9 · Entregador 9 · Admin 1), com motor unificado (`apps/ilook/src/sons/index.ts`: anti-sobreposição, debounce, vibração sincronizada e respeito ao modo silencioso).
+- **Acesso ao Estúdio Sonoro (`/dev-sons`) nos APKs de homologação:** liberado via `EXPO_PUBLIC_STUDIO_SONS="1"` no perfil `preview` (acessível em `Perfil → Estúdio Sonoro (Homologação)`, `Sons e vibração` e na tela inicial do Entregador) e **estritamente bloqueado em `teste-fechado` e `production`** (`EXPO_PUBLIC_STUDIO_SONS="0"`, validado em `scripts/config-android.test.mjs`).
 
-### 2. Render — Homologação (`ilook-api-staging.onrender.com`) ✅
-- **Deploy Live:** `dep-dcopd9rtqb8s738isqm0` (commit `ebd81d8`, migrações `018`–`025` aplicadas no PostgreSQL 18.7).
-- **Validação `verificar-staging.mjs`:** **7/7 verde (`aprovado: true`, exit 0)** — `/pronto`, `/recursos`, `/google/opcoes`, `/retorno/checkout`, `/retorno/assinatura`, `/excluir-conta`, `/privacidade`.
-- **Variáveis preservadas/adicionadas:** `TAXA_PAGAMENTO_ONLINE_BPS=0`, `SAQUES_PIX_HABILITADOS=0`, `REPASSES_AUTOMATICOS_HABILITADOS=0`, `GOOGLE_OAUTH_WEB_CLIENT_ID`, `GOOGLE_OAUTH_ANDROID_CLIENT_IDS`.
-- **Pendências de infra:**
-  - `ilook-staging-db` (Free) **expira em 11/01/2027** e não possui backup automático no Render (usar roteiro `docs/backup-postgres-render.md`).
-  - **Ambiente de produção isolado ainda não existe** (aguarda autorização do titular para provisionar serviço e banco pago dedicado).
+### 2. APKs Android (`preview`) + Firebase Cloud Messaging (FCM) ✅ / 🟡
+- **Firebase Cloud Messaging (plano Spark gratuito — US$ 0/mês, sem faturamento, sem Analytics):** configurado no projeto Google Cloud `gifted-torus-518319-k8` (`iLook Homologacao`), API FCM V1 **Ativada** (`Sender ID: 782801528627`), apps `com.ilook.app` e `com.ilook.entregador` registrados e `GOOGLE_SERVICES_JSON` enviado ao ambiente `preview` dos dois projetos EAS.
+- **Dois APKs Android gerados (`FINISHED`) com as keystores originais preservadas:**
+  - `com.ilook.app`: https://expo.dev/artifacts/eas/EZ75T298D6xRJHJnym-hiwP_NefyMmkLxmfB9tvPZyk.apk
+  - `com.ilook.entregador`: https://expo.dev/artifacts/eas/m9yaoSnsIDtnZrHKIopemlnzTPzOOcwudKP1Lm68gvU.apk
+- **Observação Google Maps:** como o faturamento do GCP segue desligado por diretriz do titular, os APKs `preview` usam o modo seguro `EXPO_PUBLIC_PERMITIR_PREVIEW_SEM_MAPS=1` (o app não quebra sem a chave do Maps SDK, o GPS em segundo plano funciona integralmente e os botões de rota abrem o Google Maps). `teste-fechado` e `production` continuam exigindo `GOOGLE_MAPS_ANDROID_API_KEY`.
+- **Pendência única para push remoto com app fechado/minimizado (FCM V1 no servidor do Expo):** o navegador abriu a conta `@tiagosx` (que não é dona de `@ilook`). Basta o Tiago sair de `tiagosx` e fazer login na conta dona de `@ilook` (`tigastiago`) no Expo para vincular o arquivo `fcm-v1-service-account.json` (já baixado localmente fora do Git) em **Credentials → Android → Service Credentials → FCM V1 service account key** dos dois projetos (sem precisar recompilar os APKs).
 
-### 3. Mercado Pago Developers — Auditado 🟡
-- **Aplicação oficial:** **`App Ilook`** (`6383937943196760`), webhook de teste em `https://ilook-api-staging.onrender.com/webhooks/mercadopago` com os 4 grupos de eventos (`Pagamentos`, `Order`, `Contestações`, `Planos e assinaturas`).
-- **Aplicação secundária:** `Ilook` (`8139916164251822`, túnel Cloudflare antigo; preservada sem apagar).
-- **Produção NÃO ativada:** exige preenchimento do formulário *"Ative o ambiente de produção"* pelo titular (e destino de produção pronto antes de transferir chaves).
-- **OAuth / Split 1:1:** não configurado (`Integração para a sua conta`, sem Redirect URI/PKCE).
-- **ALERTA DE MARGEM (tarifas reais da conta — recebimento Na hora):**
-  - **Pix:** `0,99%`
-  - **Cartão de crédito (à vista / parcelado comprador):** `4,98%` (2,49% + 2,49%)
-  - Com `TAXA_PAGAMENTO_ONLINE_BPS=0`, toda venda no **cartão gera prejuízo direto** no pedido de R\$ 65,90 (`-R$ 0,28` no plano Essencial 5% e `-R$ 1,48` no Profissional 3%). Pix gera margem positiva (`+R$ 2,35` no Essencial e `+R$ 1,15` no Profissional).
+### 3. Render — Homologação (`ilook-api-staging.onrender.com`) ✅
+- **Deploy Live:** `dep-dcp4omsipgvc739j1f50` (commit `a08e111`, roteamento inteligente dos 6 canais Android de som personalizado em `apps/api/src/avisos/push.ts`, migrações `001`–`025` aplicadas no PostgreSQL 18.7).
+- **Validação `verificar-staging.mjs`:** **7/7 verde (`aprovado: true`, exit 0)**.
+- **Parâmetros do piloto preservados:** `TAXA_PAGAMENTO_ONLINE_BPS=0`, `SAQUES_PIX_HABILITADOS=0`, `REPASSES_AUTOMATICOS_HABILITADOS=0`, SLA 2/5/10 min, cancelamento automático desligado.
+- **Lembrete de infra:** `ilook-staging-db` (Free) **expira em 11/01/2027** (usar `docs/backup-postgres-render.md`); produção isolada aguarda autorização futura.
 
-### 4. Expo / EAS e Google Play Console 🟡
-- **Expo (`https://expo.dev/login`):** aba aberta aguardando login pessoal do Tiago na conta `ilook`.
-- **Google Play Console (`https://play.google.com/console`):** nenhuma das duas contas Google logadas (`ttiagonunes157@gmail.com` e `brasil.compreaq@gmail.com`) possui conta de desenvolvedor criada (ambas caem em `/signup`).
-- **Estágio atual comprovado:**
-  - `com.ilook.app` (iLook): **pronto para homologação (backend 7/7 verde); build Android e Play Console pendentes**.
-  - `com.ilook.entregador` (iLook Entregador): **pronto para homologação (backend 7/7 verde); build Android e Play Console pendentes**.
+### 4. Mercado Pago & Play Store (Aguardando validação nos celulares) 🟡
+- **Mercado Pago (`App Ilook`, `6383937943196760`):** webhook de homologação ativo; produção e OAuth/Split 1:1 aguardam decisão após validação nos celulares (alerta de margem mantido: Pix 0,99% vs Cartão 4,98% Na hora).
+- **Google Play Console:** publicação intencionalmente pausada nesta etapa conforme instrução do titular (testar primeiro os dois APKs nos celulares).
